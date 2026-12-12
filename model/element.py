@@ -1,0 +1,203 @@
+"""素材放置、分析和画面属性模型。"""
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
+
+from .project import ProjectArgs, ProjectEditArgs
+
+
+class Position(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    x: float = Field(description="横向坐标，左侧为 0，右侧为 1。")
+    y: float = Field(description="纵向坐标，顶部为 0，底部为 1。")
+
+
+class ElementTargetArgs(ProjectArgs):
+    sequence_id: str | None = Field(default=None, pattern=r"\S", description="用于确认当前激活的序列。")
+
+
+class ElementArgs(ElementTargetArgs, ProjectEditArgs):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    position: Position | None = Field(default=None, description="画面中的锚点位置，画面中心为 (0.5, 0.5)。")
+    scale_percent: float | None = Field(default=None, gt=0, le=1000, description="等比缩放，100 为原始尺寸。")
+    rotation_degrees: float | None = Field(default=None, description="旋转角度，单位为度。")
+    opacity_percent: float | None = Field(default=None, ge=0, le=100, description="不透明度，100 为完全可见。")
+
+
+class PlacementArgs(ElementArgs):
+    video_track: int = Field(default=1, ge=1, description="视频轨编号，从 1 开始。")
+    placement_seconds: float | None = Field(default=None, ge=0, description="序列中的放置时间，省略时使用播放头位置。")
+
+
+class PlaceImageArgs(PlacementArgs):
+    media_path: str = Field(pattern=r"\S", description="本地图片绝对路径。")
+    duration_seconds: float = Field(default=3, gt=0, description="图片的显示时长，单位为秒。")
+
+
+class PlaceVideoArgs(PlacementArgs):
+    media_path: str = Field(pattern=r"\S", description="本地视频绝对路径。")
+    start_seconds: float | None = Field(default=None, ge=0, description="从原素材起点计时的截取入点，省略时使用素材当前的入点。")
+    duration_seconds: float | None = Field(default=None, gt=0, description="从截取入点保留的时长，省略时用到素材的可用出点。")
+    audio_track: int = Field(default=1, ge=1, description="视频有源音频时使用的音频轨编号，从 1 开始。")
+
+
+class PlaceAudioArgs(ElementTargetArgs, ProjectEditArgs):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    media_path: str = Field(pattern=r"\S", description="本地音频绝对路径。")
+    audio_track: int = Field(default=1, ge=1, description="音频轨编号，从 1 开始。")
+    placement_seconds: float | None = Field(default=None, ge=0, description="序列中的放置时间，省略时使用播放头位置。")
+    start_seconds: float | None = Field(default=None, ge=0, description="从原素材起点计时的截取入点，省略时使用素材当前的入点。")
+    duration_seconds: float | None = Field(default=None, gt=0, description="从截取入点保留的时长，省略时用到素材的可用出点。")
+
+
+class AnalyzeAudioArgs(ProjectArgs):
+    media_path: str | None = Field(default=None, pattern=r"\S", description="本地音频路径。未登记时会加入当前工程的素材目录。")
+    element_id: str | None = Field(default=None, pattern=r"\S", description="已经登记的素材元素 ID。")
+    force: bool = Field(default=False, description="重新计算 BPM、节拍和起音点，并覆盖已有描述与分析数据。默认直接返回已有记录。")
+
+    @model_validator(mode="after")
+    def choose_source(self) -> "AnalyzeAudioArgs":
+        if (self.media_path is None) == (self.element_id is None):
+            raise ValueError("请提供 media_path 或 element_id 中的一项。")
+        return self
+
+
+class DownloadMediaArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: HttpUrl | None = Field(default=None, description="图片、视频或受支持网站的 HTTP(S) 页面链接。")
+    kind: Literal["auto", "image", "video"] = Field(default="auto", description="预计的素材类型，匹配失败会尝试另一种。")
+    request_cookies: bool = Field(default=False, description="在本机工作间请求用户补交此网站的 Cookie。")
+    request_id: UUID | None = Field(default=None, description="登录补交请求 ID，用于查询状态及最终下载结果。")
+
+    @model_validator(mode="after")
+    def choose_request(self) -> "DownloadMediaArgs":
+        if (self.url is None) == (self.request_id is None):
+            raise ValueError("请提供 url 或 request_id 中的一项。")
+        if self.request_id is not None and (self.kind != "auto" or self.request_cookies):
+            raise ValueError("查询 request_id 时无需设置其他参数。")
+        return self
+
+
+MediaPath = Annotated[str, StringConstraints(pattern=r"\S")]
+
+
+class AnalyzeMediaArgs(ProjectArgs):
+    media_path: MediaPath | None = Field(default=None, description="单个本地图片、音频或视频的绝对路径。")
+    media_paths: list[MediaPath] | None = Field(default=None, min_length=1, max_length=16, description="按顺序拼接多张本地图片。")
+    image_max_dimension: int | None = Field(default=None, ge=128, le=4096, description="图片预览的最长边，默认单张 1024，多张拼图 1280。")
+    image_quality: int | None = Field(default=None, ge=1, le=100, description="提供时输出指定质量的 JPEG，省略时输出 PNG。")
+    video_resolution: int | None = Field(default=None, ge=64, le=4096, description="视频预览的最长边，默认 640，按比例缩小。")
+    start_frame: int | None = Field(default=None, ge=0, description="视频起始帧，从 0 开始，包含该帧。")
+    end_frame: int | None = Field(default=None, gt=0, description="视频结束帧，不包含该帧，省略时取到结尾。")
+    analyze_audio: bool | None = Field(default=None, description="视频是否分析音轨，默认自动返回 BPM、节拍和起音点。")
+    force: bool = Field(default=False, description="音频素材重新计算并覆盖已有分析。")
+
+    @model_validator(mode="after")
+    def choose_paths(self) -> "AnalyzeMediaArgs":
+        if (self.media_path is None) == (self.media_paths is None):
+            raise ValueError("请提供 media_path 或 media_paths 中的一项。")
+        if self.end_frame is not None and self.end_frame <= (self.start_frame or 0):
+            raise ValueError("end_frame 必须大于 start_frame。")
+        return self
+
+
+AssetDescription = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class ElementMetadata(BaseModel):
+    analyze: AssetDescription = Field(description="根据素材内容写的自然语言分析或制作备注。")
+    source: AssetDescription = Field(description="实际来源，例如用户脚本、素材网页或本地素材库。")
+    analysis_data: dict[str, JsonValue] | None = Field(default=None, description="可选的结构化分析数据。")
+
+
+class RegisterElementArgs(ProjectArgs, ElementMetadata):
+    path: str | None = Field(default=None, pattern=r"\S", description="已找到的本地素材文件绝对路径，按规范化路径去重。")
+    element_id: str | None = Field(default=None, pattern=r"\S", description="已有素材 ID。用于补写该素材的描述和来源。")
+    kind: AssetDescription | None = Field(default=None, description="素材类型，例如 image、video 或 audio。省略时沿用现有类型或按扩展名识别。")
+    source_size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1, description="素材大小，单位为字节。新素材省略时读取文件大小。")
+    source_width: int | None = Field(default=None, ge=1, le=2**63 - 1, description="素材原始宽度，单位为像素。")
+    source_height: int | None = Field(default=None, ge=1, le=2**63 - 1, description="素材原始高度，单位为像素。")
+
+    @model_validator(mode="after")
+    def choose_element(self) -> "RegisterElementArgs":
+        if (self.path is None) == (self.element_id is None):
+            raise ValueError("请提供 path 或 element_id 中的一项。")
+        return self
+
+
+class NativePlacementArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata):
+    placement_seconds: float = Field(ge=0, allow_inf_nan=False, description="在序列上的放置时间，单位为秒。")
+    duration_seconds: float = Field(gt=0, allow_inf_nan=False, description="显示时长，单位为秒。按序列帧对齐。")
+
+
+class NativeVideoPlacementArgs(NativePlacementArgs):
+    video_track: int = Field(default=1, ge=1, description="视频轨编号，从 1 开始。")
+    position: Position | None = Field(default=None, description="归一化的画面坐标。省略时使用序列中心。")
+
+
+class TextFitBox(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    width_percent: float | None = Field(default=None, gt=0, le=100, description="文字最多占序列宽度的百分比。")
+    height_percent: float | None = Field(default=None, gt=0, le=100, description="文字最多占序列高度的百分比。")
+
+    @model_validator(mode="after")
+    def require_dimension(self) -> "TextFitBox":
+        if self.width_percent is None and self.height_percent is None:
+            raise ValueError("请指定 width_percent 或 height_percent。")
+        return self
+
+
+class PlaceTextArgs(NativeVideoPlacementArgs):
+    text: AssetDescription = Field(description="原生文字图层的文字。")
+    name: AssetDescription = Field(default="Graphic", description="时间轴片段名称。")
+    font_family: AssetDescription | None = Field(default=None, description="可选字体名称，可使用已安装字体的 PostScript 名称。")
+    font_size: float | None = Field(default=None, ge=1, allow_inf_nan=False, description="直接设置 Premiere 原生字号，未指定字号或区域时使用 72。")
+    fit_box: TextFitBox | None = Field(default=None, description="按序列画面的宽高百分比估算字号，保留原有换行。")
+    scale_percent: float | None = Field(default=None, gt=0, le=4000, description="文字图层的等比缩放，100 为原始视觉大小。")
+    rotation_degrees: float | None = Field(default=None, ge=-32768, le=32767, description="文字图层的旋转角度，单位为度。")
+    opacity_percent: float | None = Field(default=None, ge=0, le=100, description="文字图层的不透明度，100 为完全可见。")
+
+    @model_validator(mode="after")
+    def choose_size(self) -> "PlaceTextArgs":
+        if self.font_size is not None and self.fit_box is not None:
+            raise ValueError("请在 font_size 和 fit_box 中选择一项。")
+        return self
+
+
+class PlaceSubtitleArgs(NativePlacementArgs):
+    text: AssetDescription = Field(description="原生字幕轨上的文字。")
+    font_family: AssetDescription | None = Field(default=None, description="可选字体族。")
+    font_size: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="可选字幕字号。")
+
+
+class PlaceAdjustmentLayerArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata):
+    video_track: int = Field(default=1, ge=1, description="视频轨编号，从 1 开始。")
+    placement_seconds: float = Field(ge=0, allow_inf_nan=False, description="在序列上的放置时间，单位为秒。")
+    duration_seconds: float = Field(gt=0, allow_inf_nan=False, description="调整图层时长，单位为秒。")
+    project_item_id: str | None = Field(default=None, pattern=r"\S", description="可选。指定已有原生调整图层的 Premiere 素材项 ID。")
+
+
+__all__ = [
+    "AnalyzeAudioArgs",
+    "AnalyzeMediaArgs",
+    "DownloadMediaArgs",
+    "ElementArgs",
+    "ElementTargetArgs",
+    "NativePlacementArgs",
+    "PlaceAdjustmentLayerArgs",
+    "PlaceAudioArgs",
+    "PlaceImageArgs",
+    "PlaceSubtitleArgs",
+    "PlaceTextArgs",
+    "PlaceVideoArgs",
+    "PlacementArgs",
+    "Position",
+    "RegisterElementArgs",
+]

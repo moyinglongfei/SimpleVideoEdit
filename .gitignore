@@ -1,0 +1,10 @@
+.venv/
+.python/
+__pycache__/
+*.py[cod]
+fronted/node_modules/
+fronted/dist/
+/file_permissions.local.sqlite3*
+/projects/
+/cache/
+debug.log
