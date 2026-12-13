@@ -1,0 +1,86 @@
+return projectOperation(function () {
+    var project = currentProject(args.project_path), comp = targetComposition(project, args.comp_id);
+    requireLayerEditing(project);
+    var element = args.element, start = args.start_seconds, sourceStart = element.source_start_seconds || 0;
+    if (start >= comp.duration) failProject("ae_layer_range_invalid");
+    var imported = null, layer = null, result;
+    app.beginUndoGroup("SimpleVideoEdit - Place Element");
+    app.beginSuppressDialogs();
+    try {
+        var source = null;
+        if (element.media_path) {
+            var file = new File(element.media_path);
+            if (!file.exists) failProject("ae_media_not_found");
+            for (var i = 1; i <= project.numItems; i++) {
+                var item = project.item(i);
+                if (item instanceof FootageItem && sameProjectFile(item.file, file) && matchesFootage(item)) {
+                    source = item;
+                    break;
+                }
+            }
+            if (!source) {
+                try {
+                    var options = new ImportOptions(file);
+                    if (!options.canImportAs(ImportAsType.FOOTAGE)) failProject("ae_media_import_failed");
+                    options.importAs = ImportAsType.FOOTAGE;
+                    imported = project.importFile(options);
+                } catch (error) {
+                    failProject("ae_media_import_failed");
+                }
+                source = imported;
+                if (!(source instanceof FootageItem) || !matchesFootage(source)) failProject("ae_media_kind_mismatch");
+            }
+        }
+        var end = placementEnd(comp, args, source && element.kind !== "image" ? source.duration - sourceStart : null);
+
+        if (source) {
+            layer = comp.layers.add(source);
+        } else if (element.kind === "text") {
+            layer = comp.layers.addText(element.text);
+            var text = layer.property("ADBE Text Properties").property("ADBE Text Document"), document = text.value;
+            if (element.font) document.font = element.font;
+            document.fontSize = element.font_size;
+            document.applyFill = true;
+            document.fillColor = element.fill_color;
+            text.setValue(document);
+        } else if (element.kind === "shape") {
+            layer = comp.layers.addShape();
+            var vectors = layer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");
+            var rectangle = element.shape === "rectangle";
+            var shape = vectors.addProperty(rectangle ? "ADBE Vector Shape - Rect" : "ADBE Vector Shape - Ellipse");
+            shape.property(rectangle ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size").setValue([element.width, element.height]);
+            if (rectangle) shape.property("ADBE Vector Rect Roundness").setValue(element.roundness);
+            vectors.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue(element.fill_color.concat([1]));
+        } else if (element.kind === "null") {
+            layer = comp.layers.addNull();
+        } else {
+            var adjustment = element.kind === "adjustment_layer";
+            layer = comp.layers.addSolid(element.fill_color, args.layer_name || (adjustment ? "Adjustment Layer" : "Solid"),
+                comp.width, comp.height, comp.pixelAspect, comp.duration);
+            if (adjustment) layer.adjustmentLayer = true;
+        }
+        applyPlacement(layer, args, end, sourceStart);
+        result = {layer_id: layerId(layer), placed: true};
+    } catch (error) {
+        try {
+            var generated = layer && !element.media_path && (element.kind === "solid" || element.kind === "adjustment_layer" ||
+                element.kind === "null") ? layer.source : null;
+            if (layer) layer.remove();
+            if (imported) imported.remove();
+            if (generated && generated.usedIn.length === 0) generated.remove();
+        } catch (rollbackError) {
+            failProject("ae_layer_rollback_failed");
+        }
+        throw error;
+    } finally {
+        app.endSuppressDialogs(false);
+        app.endUndoGroup();
+    }
+    return saveLayerResult(project, comp, result);
+
+    function matchesFootage(item) {
+        if (element.kind === "image") return item.hasVideo && item.mainSource.isStill;
+        if (element.kind === "video") return item.hasVideo && !item.mainSource.isStill;
+        return item.hasAudio && !item.hasVideo;
+    }
+});

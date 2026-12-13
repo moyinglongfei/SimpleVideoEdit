@@ -2,7 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from .project import ProjectArgs
+from .pr_project import ProjectArgs
 
 ElementId = Annotated[str, StringConstraints(pattern=r"\S")]
 RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]

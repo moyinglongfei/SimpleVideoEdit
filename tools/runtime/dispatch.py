@@ -5,24 +5,57 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core.operations import Lane
 from core.workspace import bind_current_workspace_project, require_workspace_project_id
 from database.connection import DatabaseError
 from exceptions import PremiereError, WorkspaceProjectNotFound
 from exceptions.premiere_tools import READ_PROJECT_FAILURES, READ_PROJECT_PATH_MISMATCH
 from model.clip import ReadClipArgs
+from model.ae_project import ReadProjectArgs as ReadAEProjectArgs
 from model.effect import ReadEffectParametersArgs
 from model.element import NativePlacementArgs
-from model.project import CreateProjectArgs, ProjectArgs, ReadProjectArgs
+from model.pr_project import CreateProjectArgs, ProjectArgs, ReadProjectArgs
 from model.sequence import CaptureFrameArgs, SwitchSequenceArgs
 from model.tool import BatchToolArgs
-from service.adapters.index import backend_scope, get_active_project
-from service.adapters.pymiere.connection import guard_project
-from service.project import (
+from service.ae.project.version import execute_edit as execute_ae_edit
+from service.pr.adapters.index import backend_scope, get_active_project
+from service.pr.adapters.pymiere.connection import guard_project
+from service.pr.project import (
     activate_project, changes_since, read_snapshot, refresh_project, registered_project_path, sync_project,
     version_conflict,
 )
 
-from .. import (
+from ..ae import add_effect as ae_add_effect
+from ..ae import add_keyframes as ae_add_keyframes
+from ..ae import apply_animation_preset as ae_apply_animation_preset
+from ..ae import capture_frame as ae_capture_frame
+from ..ae import close_project as ae_close_project
+from ..ae import copy_layer as ae_copy_layer
+from ..ae import create_composition as ae_create_composition
+from ..ae import create_project as ae_create_project
+from ..ae import delete_project as ae_delete_project
+from ..ae import delete_layer as ae_delete_layer
+from ..ae import delete_effect as ae_delete_effect
+from ..ae import list_projects as ae_list_projects
+from ..ae import list_eases as ae_list_eases
+from ..ae import move_layer as ae_move_layer
+from ..ae import open_project as ae_open_project
+from ..ae import place_element as ae_place_element
+from ..ae import place_precomposition as ae_place_precomposition
+from ..ae import precompose_layers as ae_precompose_layers
+from ..ae import quit_app as ae_quit_app
+from ..ae import read_animation_presets as ae_read_animation_presets
+from ..ae import read_effect_parameters as ae_read_effect_parameters
+from ..ae import read_effects as ae_read_effects
+from ..ae import read_keyframe_properties as ae_read_keyframe_properties
+from ..ae import read_project as ae_read_project
+from ..ae import read_layer as ae_read_layer
+from ..ae import start_app as ae_start_app
+from ..ae import switch_composition as ae_switch_composition
+from ..ae import update_project as ae_update_project
+from ..ae import update_effect as ae_update_effect
+from ..ae import update_layer as ae_update_layer
+from ..pr import (
     add_clip_effect, add_keyframes, add_transition, analyze_audio, analyze_media, batch_adjust, capture_frame, close_project, copy_clip, create_project,
     create_script, create_sequence, cut_clip, delete_clip, download_media, edit_clip_properties, edit_script_item, get_queue_status,
     move_clip, move_clip_to_track, open_project,
@@ -32,7 +65,7 @@ from .. import (
 
 from .batch import BatchEditRun, needs_initial_version
 
-TOOLS = {
+PR_TOOLS = {
     tool.NAME: tool
     for tool in (
         create_project, switch_project, read_project, read_effects, read_effect_parameters, create_sequence, switch_sequence, capture_frame, get_queue_status,
@@ -42,6 +75,20 @@ TOOLS = {
         register_element, download_media, analyze_media, analyze_audio, create_script, edit_script_item, place_text, place_subtitle, place_adjustment_layer, batch_adjust,
     )
 }
+AE_TOOLS = {tool.NAME: tool for tool in (
+    ae_start_app, ae_quit_app, ae_open_project, ae_close_project, ae_create_project,
+    ae_read_project, ae_list_projects, ae_update_project, ae_delete_project,
+    ae_create_composition, ae_switch_composition, ae_capture_frame, ae_place_precomposition, ae_precompose_layers,
+    ae_place_element, ae_read_layer, ae_update_layer, ae_copy_layer, ae_move_layer, ae_delete_layer,
+    ae_read_effects, ae_read_effect_parameters, ae_add_effect, ae_update_effect, ae_delete_effect,
+    ae_read_animation_presets, ae_apply_animation_preset, ae_list_eases, ae_read_keyframe_properties, ae_add_keyframes,
+)}
+TOOLS = PR_TOOLS | AE_TOOLS
+AE_PROJECT_EDITS = frozenset(tool.NAME for tool in (
+    ae_update_project, ae_create_composition, ae_place_precomposition, ae_precompose_layers,
+    ae_place_element, ae_update_layer, ae_copy_layer, ae_move_layer, ae_delete_layer,
+    ae_add_effect, ae_update_effect, ae_delete_effect, ae_apply_animation_preset, ae_add_keyframes,
+))
 _LOCAL_TOOLS = {analyze_audio.NAME, analyze_media.NAME, download_media.NAME, create_script.NAME,
                 edit_script_item.NAME, register_element.NAME, get_queue_status.NAME}
 _LIFECYCLE_TOOLS = {close_project.NAME, start_app.NAME, quit_app.NAME, restart_app.NAME}
@@ -53,7 +100,7 @@ _logger = logging.getLogger(__name__)
 
 
 def batch_needs_initial_version(arguments: dict) -> bool:
-    return needs_initial_version(arguments.get("calls"), {name: tool.INPUT_MODEL for name, tool in TOOLS.items()})
+    return needs_initial_version(arguments.get("calls"), {name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()})
 
 
 def tool_uses_premiere(name: str, arguments: dict) -> bool:
@@ -62,9 +109,19 @@ def tool_uses_premiere(name: str, arguments: dict) -> bool:
         calls = arguments.get("calls")
         return isinstance(calls, list) and any(
             isinstance(call, dict) and isinstance(call.get("name"), str)
-            and call["name"] in TOOLS and call["name"] not in _LOCAL_TOOLS for call in calls
+            and call["name"] in PR_TOOLS and call["name"] not in _LOCAL_TOOLS for call in calls
         )
-    return name in TOOLS and name not in _LOCAL_TOOLS
+    return name in PR_TOOLS and name not in _LOCAL_TOOLS
+
+
+def tool_lane(name: str, arguments: dict) -> Lane:
+    if name in {ae_read_layer.NAME, ae_read_effects.NAME} and arguments.get("cached") is True:
+        return "local"
+    if name == ae_list_eases.NAME or (name == ae_read_animation_presets.NAME and arguments.get("directory") is not None):
+        return "local"
+    if name in AE_TOOLS:
+        return "after_effects"
+    return "premiere" if tool_uses_premiere(name, arguments) else "local"
 
 
 def dispatch(
@@ -72,6 +129,12 @@ def dispatch(
     progress: Callable[[int, str | None], None] | None = None,
 ) -> dict:
     """在分配的执行通道内调用工具并同步结果。"""
+    if name in AE_TOOLS:
+        if name in AE_PROJECT_EDITS:
+            assert isinstance(arguments, ReadAEProjectArgs)
+            return execute_ae_edit(AE_TOOLS[name].execute, arguments, expected_version=expected_version,
+                                   include_changes=include_changes)
+        return AE_TOOLS[name].execute(arguments)
     if isinstance(arguments, BatchToolArgs):
         return batch_adjust.execute(
             arguments, expected_version=expected_version, include_changes=include_changes, progress=progress,

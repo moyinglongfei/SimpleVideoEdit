@@ -9,3 +9,11 @@ class PremiereError(Exception):
 
 class WorkspaceProjectNotFound(LookupError):
     pass
+
+
+class AfterEffectsError(Exception):
+    def __init__(self, code: str, status: int, message: str, *, details: dict | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.details = details or {}

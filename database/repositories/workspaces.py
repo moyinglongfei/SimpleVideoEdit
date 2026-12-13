@@ -14,7 +14,7 @@ def _record(row: sqlite3.Row) -> Workspace:
 def _check_project(connection: sqlite3.Connection, project_id: str | None) -> None:
     if project_id is None:
         return
-    project = connection.execute("SELECT 1 FROM projects WHERE project_id=?", (project_id,)).fetchone()
+    project = connection.execute("SELECT 1 FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
     if project is None:
         raise WorkspaceProjectNotFound("找不到该工程。")
 

@@ -1,0 +1,12 @@
+return projectOperation(function () {
+    var target = new File(args.project_path);
+    if (target.exists) failProject("ae_project_exists");
+    var previous = prepareProjectSwitch();
+    var project = app.newProject();
+    if (!project) failProject("ae_project_create_failed");
+    saveAep(project, target);
+    var result = projectState(project);
+    result.saved = true;
+    if (previous) result.previous_snapshot = previous;
+    return result;
+});

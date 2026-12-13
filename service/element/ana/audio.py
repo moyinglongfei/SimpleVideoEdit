@@ -1,10 +1,10 @@
 from pathlib import Path
 from typing import Any
 
+from database.repositories.project_catalog import registered_project_path
 from database.repositories.project_timeline import find_analysis_element, has_audio_analysis, save_audio_analysis
 from exceptions import PremiereError
 from model.element import AnalyzeAudioArgs
-from service.project import registered_project_path
 from tools.runtime.operation_log import record_project_path
 
 

@@ -1,5 +1,4 @@
 import json
-import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,23 +8,9 @@ from exceptions import PremiereError
 from utils.file_names import file_type
 
 from ..connection import database_exists, read_connection, table_exists, write_connection
-from ..models import CREATE_REVISIONS
-from .project_catalog import _file_times, _timestamp, initialize_catalog
-from .project_timeline import compact_sequence_effects, initialize_timeline, sync_timeline
-from .scripts import initialize_scripts
+from .project_catalog import _file_times, _timestamp
+from .project_timeline import compact_sequence_effects, sync_timeline
 from .workspaces import require_current_project
-
-
-def initialize_revisions(connection: sqlite3.Connection) -> None:
-    """在数据库中建立编辑版本字段和版本历史表。"""
-    if not table_exists(connection, "project_revisions"):
-        initialize_catalog(connection)
-        connection.execute("ALTER TABLE projects ADD COLUMN edit_version INTEGER NOT NULL DEFAULT 0")
-        connection.execute("ALTER TABLE projects ADD COLUMN snapshot_json TEXT")
-        connection.execute(CREATE_REVISIONS)
-    initialize_timeline(connection)
-    if not table_exists(connection, "script_items"):
-        initialize_scripts(connection)
 
 
 def _diff(before: Any, after: Any, path: tuple[str, ...] = ()) -> list[dict]:
@@ -124,7 +109,7 @@ def record_native_placement(
     """在工程文件提交时登记对应的素材、片段和版本。"""
     with write_connection() as connection:
         require_current_project(connection, project_id)
-        row = connection.execute("SELECT * FROM projects WHERE project_id=?", (project_id,)).fetchone()
+        row = connection.execute("SELECT * FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         if row is None:
             raise PremiereError("project_not_found", 404, "找不到该工程。")
         if row["edit_version"] != expected_version:
@@ -157,7 +142,7 @@ def record_native_placement(
         connection.execute("UPDATE project_elements SET source=?, analyze=?, analysis_data_json=? WHERE element_id=?",
                            (metadata["source"], json.dumps(metadata["analyze"], ensure_ascii=False),
                             metadata.get("analysis_data_json"), placement["element_id"]))
-        connection.execute("UPDATE projects SET edit_version=?, snapshot_json=?, edited_at=?, saved_at=? WHERE project_id=?",
+        connection.execute("UPDATE pr_project SET edit_version=?, snapshot_json=?, edited_at=?, saved_at=? WHERE project_id=?",
                            (version, json.dumps(snapshot, ensure_ascii=True), now, now, project_id))
         connection.execute("INSERT INTO project_revisions VALUES (?, ?, ?, 'agent', ?, ?, ?)",
                            (project_id, version, expected_version, action, now, json.dumps(changes, ensure_ascii=True)))
@@ -173,9 +158,8 @@ def sync_project(
     project_path = _normalize(snapshot)
     project_id = snapshot["project_id"]
     with write_connection() as connection:
-        initialize_revisions(connection)
         prior = connection.execute(
-            "SELECT edit_version, snapshot_json FROM projects WHERE project_id = ?", (project_id,),
+            "SELECT edit_version, snapshot_json FROM pr_project WHERE project_id = ?", (project_id,),
         ).fetchone()
         base_version, raw = prior or (0, None)
         previous = json.loads(raw) if raw is not None else None
@@ -195,12 +179,12 @@ def sync_project(
         now = _timestamp(datetime.now(timezone.utc))
         birth, modified = _file_times(project_path)
         connection.execute("""
-            INSERT INTO projects (project_id, name, path, created_at, edited_at, saved_at, edit_version, snapshot_json)
+            INSERT INTO pr_project (project_id, name, path, created_at, edited_at, saved_at, edit_version, snapshot_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(project_id) DO UPDATE SET name = excluded.name, path = excluded.path,
-                created_at = COALESCE(projects.created_at, excluded.created_at),
-                edited_at = COALESCE(excluded.edited_at, projects.edited_at),
-                saved_at = COALESCE(?, projects.saved_at, excluded.saved_at),
+                created_at = COALESCE(pr_project.created_at, excluded.created_at),
+                edited_at = COALESCE(excluded.edited_at, pr_project.edited_at),
+                saved_at = COALESCE(?, pr_project.saved_at, excluded.saved_at),
                 edit_version = excluded.edit_version, snapshot_json = excluded.snapshot_json
         """, (
             project_id, project_path.stem, str(project_path), birth, now if changes or action else None,
@@ -232,7 +216,7 @@ def changes_since(project_id: str, after_version: int) -> dict | None:
     with read_connection() as connection:
         if not table_exists(connection, "project_revisions"):
             return None
-        project = connection.execute("SELECT edit_version FROM projects WHERE project_id=?", (project_id,)).fetchone()
+        project = connection.execute("SELECT edit_version FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         if project is None:
             return None
         revisions = []

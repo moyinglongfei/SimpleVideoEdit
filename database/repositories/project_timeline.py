@@ -7,8 +7,8 @@ from uuid import uuid4
 from exceptions import PremiereError
 from utils.file_names import asset_type
 
-from ..connection import read_connection, table_exists, write_connection
-from ..models import CREATE_CLIPS, CREATE_ELEMENTS, CREATE_PROJECT_BINS, CREATE_SEQUENCES, utc_timestamp
+from ..connection import read_connection, write_connection
+from ..models import utc_timestamp
 from .scripts import script_element_ids
 from .workspaces import require_current_project
 
@@ -22,11 +22,11 @@ _SEQUENCE_WRITE = """
 """
 _ELEMENT_WRITE = """
     INSERT INTO project_elements (
-        element_id, path, path_key, project_bins_json, kind, source_size_bytes, source_width, source_height, created_at
+        element_id, path, path_key, pr_project_bins_json, kind, source_size_bytes, source_width, source_height, created_at
     ) VALUES (
-        :element_id, :path, :path_key, :project_bins_json, :kind, :source_size_bytes, :source_width, :source_height, :created_at
+        :element_id, :path, :path_key, :pr_project_bins_json, :kind, :source_size_bytes, :source_width, :source_height, :created_at
     ) ON CONFLICT (element_id) DO UPDATE SET
-        path=excluded.path, path_key=excluded.path_key, project_bins_json=excluded.project_bins_json, kind=excluded.kind,
+        path=excluded.path, path_key=excluded.path_key, pr_project_bins_json=excluded.pr_project_bins_json, kind=excluded.kind,
         source_size_bytes=excluded.source_size_bytes, source_width=excluded.source_width, source_height=excluded.source_height
 """
 _CLIP_WRITE = """
@@ -61,7 +61,7 @@ _CLIP_TIMING = (
 def _new_element(element_id: str, path: str | None, kind: str, now: str) -> dict:
     return {
         "element_id": element_id, "path": path, "path_key": normcase(path) if path else None,
-        "project_bins_json": "{}", "kind": kind, "source_size_bytes": None,
+        "pr_project_bins_json": "{}", "kind": kind, "source_size_bytes": None,
         "source_width": None, "source_height": None, "created_at": now,
     }
 
@@ -132,158 +132,6 @@ def _clip_rows(project_id: str, element_id: str, element: dict) -> list[dict]:
     return rows
 
 
-def initialize_timeline(connection: sqlite3.Connection) -> None:
-    """创建序列表，并把已存片段迁入带序列外键的结构。"""
-    connection.execute(CREATE_SEQUENCES)
-    connection.execute(CREATE_PROJECT_BINS)
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(project_elements)")}
-    if "project_bins_json" not in columns:
-        _merge_legacy_materials(connection, bool(columns))
-        return
-    if "analyze" not in columns:
-        connection.execute("""
-            ALTER TABLE project_elements ADD COLUMN analyze TEXT CHECK (analyze IS NULL OR json_type(analyze) = 'text')
-        """)
-    if "analysis_data_json" not in columns:
-        connection.execute("""
-            ALTER TABLE project_elements ADD COLUMN analysis_data_json TEXT
-            CHECK (analysis_data_json IS NULL OR json_valid(analysis_data_json))
-        """)
-        connection.execute("""
-            UPDATE project_elements
-            SET analysis_data_json=analyze, analyze=json_quote(printf(
-                '音频时长 %.2f 秒，采样率 %d Hz。%s，检测到 %d 个节拍。',
-                json_extract(analyze,'$.duration_seconds'), json_extract(analyze,'$.sample_rate_hz'),
-                CASE WHEN json_extract(analyze,'$.bpm') > 0
-                     THEN printf('估算速度为 %.1f BPM',json_extract(analyze,'$.bpm')) ELSE '未测出稳定速度' END,
-                json_array_length(analyze,'$.beat_times_seconds')
-            ))
-            WHERE json_type(analyze)='object'
-        """)
-    if "registered_project_ids_json" not in columns:
-        connection.execute("ALTER TABLE project_elements ADD COLUMN registered_project_ids_json TEXT NOT NULL DEFAULT '[]'")
-    if "source" not in columns:
-        connection.execute("ALTER TABLE project_elements ADD COLUMN source TEXT")
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(project_clips)")}
-    if not columns:
-        connection.execute(CREATE_CLIPS)
-    elif "effect_ids_json" not in columns:
-        connection.execute("ALTER TABLE project_clips RENAME TO previous_project_clips")
-        connection.execute(CREATE_CLIPS)
-        _write_existing_clips(connection, [dict(row) for row in connection.execute("SELECT * FROM previous_project_clips")])
-        connection.execute("DROP TABLE previous_project_clips")
-
-
-def _merge_legacy_materials(connection: sqlite3.Connection, has_elements: bool) -> None:
-    has_clips = table_exists(connection, "project_clips")
-    if has_clips:
-        connection.execute("ALTER TABLE project_clips RENAME TO previous_project_clips")
-    if has_elements:
-        connection.execute("ALTER TABLE project_elements RENAME TO previous_project_elements")
-    connection.execute(CREATE_ELEMENTS)
-    connection.execute(CREATE_CLIPS)
-    if not (has_elements or has_clips or table_exists(connection, "assets")):
-        return
-
-    now = utc_timestamp()
-    elements = {}
-    assignments: dict[str, dict[str, set[str]]] = {}
-    path_ids = {}
-    if table_exists(connection, "assets"):
-        for row in connection.execute("SELECT * FROM assets"):
-            element_id = str(row["asset_id"])
-            element = _new_element(element_id, row["path"], row["file_type"], now)
-            element.update(path_key=row["path_key"], source_size_bytes=row["size_bytes"])
-            elements[element_id] = element
-            path_ids[row["path_key"]] = element_id
-    if table_exists(connection, "project_assets"):
-        for row in connection.execute("SELECT project_id, asset_id FROM project_assets"):
-            assignments.setdefault(str(row["asset_id"]), {}).setdefault(row["project_id"], set())
-    if table_exists(connection, "project_asset_items"):
-        for row in connection.execute("SELECT project_id, asset_id, bin_id FROM project_asset_items"):
-            bins = assignments.setdefault(str(row["asset_id"]), {}).setdefault(row["project_id"], set())
-            if row["bin_id"] is not None:
-                bins.add(row["bin_id"])
-
-    migrated = {}
-    clips = []
-    if has_elements:
-        for row in connection.execute("SELECT * FROM previous_project_elements ORDER BY created_at"):
-            old = dict(row)
-            project_id, old_id = old["project_id"], old["element_id"]
-            path = old.get("source_path")
-            element_id = str(old.get("asset_id") or old_id)
-            if element_id not in elements:
-                if path:
-                    key = normcase(path)
-                    element_id = path_ids.get(key) or uuid4().hex
-                    path_ids[key] = element_id
-                else:
-                    element_id = f"{project_id}:{old_id}" if old_id.startswith(("source:", "item:")) else f"{project_id}:source:{old_id}"
-            item = elements.setdefault(element_id, _new_element(element_id, path, old["kind"], old["created_at"]))
-            item["created_at"] = min(item["created_at"], old["created_at"])
-            for field in ("source_size_bytes", "source_width", "source_height"):
-                if item[field] is None:
-                    item[field] = old[field]
-            if old["kind"] == "subtitle":
-                item["kind"] = old["kind"]
-            assignments.setdefault(element_id, {}).setdefault(project_id, set())
-            migrated[(project_id, old.get("sequence_id"), old_id)] = element_id
-            if "segments_json" in old:
-                old["segments"] = {part["clip_id"]: part for part in json.loads(old["segments_json"])}
-                old["properties"] = json.loads(old["properties_json"])
-                clips.extend({**clip, "edited_at": old["edited_at"], "edit_version": old.get("edit_version", 0)}
-                             for clip in _clip_rows(project_id, element_id, old))
-    if has_clips:
-        for row in connection.execute("SELECT * FROM previous_project_clips"):
-            clip = dict(row)
-            project_id, sequence_id, old_id = clip["project_id"], clip["sequence_id"], clip["element_id"]
-            asset_id = clip.pop("asset_id", None)
-            element_id = str(asset_id) if asset_id is not None else migrated.get(
-                (project_id, sequence_id, old_id), migrated.get((project_id, None, old_id)),
-            )
-            if element_id not in elements:
-                raise sqlite3.IntegrityError("旧片段引用了不存在的素材元素。")
-            clip["element_id"] = element_id
-            clips.append(clip)
-
-    for element_id, row in elements.items():
-        row["project_bins_json"] = _encode_assignments(assignments.get(element_id, {}))
-    connection.executemany(_ELEMENT_WRITE, elements.values())
-    _write_existing_clips(connection, clips)
-    for table in ("previous_project_clips", "previous_project_elements", "project_asset_items", "project_assets", "assets"):
-        connection.execute(f"DROP TABLE IF EXISTS {table}")
-
-
-def _encode_assignments(assignments: dict[str, set[str]]) -> str:
-    return json.dumps({project: sorted(bins) for project, bins in assignments.items()}, sort_keys=True, ensure_ascii=False)
-
-
-def _write_existing_clips(connection: sqlite3.Connection, clips: list[dict]) -> None:
-    """用已有快照补齐序列和转场关联，保留各片段原有的版本。"""
-    transition_refs = {}
-    projects = connection.execute("SELECT project_id, snapshot_json FROM projects WHERE snapshot_json IS NOT NULL").fetchall()
-    for project_id, raw in projects:
-        snapshot = json.loads(raw)
-        sequences = snapshot.get("sequences", {})
-        for sequence_id, sequence in sequences.items():
-            transition_refs[project_id, sequence_id] = compact_sequence_effects(sequence)
-        connection.executemany(_SEQUENCE_WRITE, _sequence_rows(project_id, sequences))
-        connection.execute("UPDATE projects SET snapshot_json=? WHERE project_id=?",
-                           (json.dumps(snapshot, ensure_ascii=True), project_id))
-    connection.executemany("INSERT OR IGNORE INTO project_sequences (project_id, sequence_id) VALUES (?, ?)",
-                           ((clip["project_id"], clip["sequence_id"]) for clip in clips))
-    for clip in clips:
-        properties = json.loads(clip["properties_json"])
-        effect_ids = _effect_ids(properties)
-        properties.pop("transition_effect_ids", None)
-        references = transition_refs.get((clip["project_id"], clip["sequence_id"]), {})
-        clip.setdefault("effect_ids_json", json.dumps(effect_ids, ensure_ascii=False))
-        clip["transition_effect_ids_json"] = json.dumps(references.get(clip["clip_id"], []), ensure_ascii=False)
-        clip["properties_json"] = json.dumps(properties, ensure_ascii=False, sort_keys=True)
-    connection.executemany(_CLIP_WRITE, clips)
-
-
 def _element_row(connection: sqlite3.Connection, path: Path | None, element_id: str | None) -> sqlite3.Row | None:
     if element_id is not None:
         return connection.execute("SELECT * FROM project_elements WHERE element_id=?", (element_id,)).fetchone()
@@ -302,8 +150,11 @@ def _element_details(row: sqlite3.Row) -> dict:
     element.pop("registered_project_ids_json")
     element.pop("analysis_data_json")
     element.update(_analysis_fields(row))
-    assignments = json.loads(element.pop("project_bins_json"))
-    return {**element, "project_ids": list(assignments), "bin_ids_by_project": assignments}
+    assignments = json.loads(element.pop("pr_project_bins_json"))
+    ae_projects = json.loads(element["ae_projects"])
+    pr_ids = list(assignments)
+    return {**element, "project_ids": pr_ids, "pr_project_ids": pr_ids,
+            "ae_projects": ae_projects, "ae_project_ids": list(ae_projects), "bin_ids_by_project": assignments}
 
 
 def find_analysis_element(*, path: Path | None, element_id: str | None) -> dict | None:
@@ -313,7 +164,7 @@ def find_analysis_element(*, path: Path | None, element_id: str | None) -> dict 
     if row is None:
         return None
     return {
-        "element_id": row["element_id"], "path": row["path"], "project_ids": list(json.loads(row["project_bins_json"])),
+        "element_id": row["element_id"], "path": row["path"], "project_ids": list(json.loads(row["pr_project_bins_json"])),
         **_analysis_fields(row),
     }
 
@@ -331,7 +182,7 @@ def _ensure_element(connection: sqlite3.Connection, path: Path | None, element_i
 
 
 def _element_assignments(row: sqlite3.Row, project_id: str, *, pin: bool = False) -> tuple[str, str]:
-    assignments = json.loads(row["project_bins_json"])
+    assignments = json.loads(row["pr_project_bins_json"])
     registered = json.loads(row["registered_project_ids_json"])
     if (pin or project_id not in assignments) and project_id not in registered:
         registered.append(project_id)
@@ -357,7 +208,7 @@ def save_audio_analysis(
             result["analyze"] = analyze if force or result["analyze"] is None else result["analyze"]
             result["analysis_data"] = analysis_data
         connection.execute(
-            """UPDATE project_elements SET analyze=?, analysis_data_json=?, project_bins_json=?,
+            """UPDATE project_elements SET analyze=?, analysis_data_json=?, pr_project_bins_json=?,
                registered_project_ids_json=? WHERE element_id=?""",
             (json.dumps(result["analyze"], ensure_ascii=False),
              json.dumps(result["analysis_data"], allow_nan=False), assignments, registered, row["element_id"]),
@@ -384,7 +235,7 @@ def save_registered_element(project_id: str, *, path: Path | None, element_id: s
         connection.execute("""
             UPDATE project_elements SET kind=?, source=?, analyze=?, analysis_data_json=COALESCE(?, analysis_data_json),
                 source_size_bytes=COALESCE(?, source_size_bytes), source_width=COALESCE(?, source_width),
-                source_height=COALESCE(?, source_height), project_bins_json=?, registered_project_ids_json=?
+                source_height=COALESCE(?, source_height), pr_project_bins_json=?, registered_project_ids_json=?
             WHERE element_id=?
         """, (kind, data["source"], json.dumps(data["analyze"], ensure_ascii=False), data.get("analysis_data_json"),
               data.get("source_size_bytes"), data.get("source_width"), data.get("source_height"), assignments, registered, element_id))
@@ -458,9 +309,9 @@ def sync_timeline(
                     clips_to_write.append({**clip, "edited_at": now, "edit_version": version})
 
     for element_id, material in materials.items():
-        assignments = json.loads(material["project_bins_json"])
+        assignments = json.loads(material["pr_project_bins_json"])
         assignments[project_id] = sorted(assigned_bins[element_id])
-        material["project_bins_json"] = json.dumps(assignments, sort_keys=True, ensure_ascii=False)
+        material["pr_project_bins_json"] = json.dumps(assignments, sort_keys=True, ensure_ascii=False)
 
     connection.executemany(_ELEMENT_WRITE, (row for element_id, row in materials.items() if old_elements.get(element_id) != row))
     connection.executemany(_CLIP_WRITE, clips_to_write)
@@ -472,7 +323,7 @@ def sync_timeline(
     script_elements = script_element_ids(connection, project_id) if detached_ids else set()
     for element_id in detached_ids:
         material = old_elements[element_id]
-        assignments = json.loads(material["project_bins_json"])
+        assignments = json.loads(material["pr_project_bins_json"])
         if project_id not in assignments:
             continue
         if element_id in script_elements or project_id in json.loads(material["registered_project_ids_json"]):
@@ -481,8 +332,8 @@ def sync_timeline(
             assignments[project_id] = []
         else:
             del assignments[project_id]
-        if assignments:
-            connection.execute("UPDATE project_elements SET project_bins_json=? WHERE element_id=?",
+        if assignments or json.loads(material["ae_projects"]):
+            connection.execute("UPDATE project_elements SET pr_project_bins_json=? WHERE element_id=?",
                                (json.dumps(assignments, sort_keys=True, ensure_ascii=False), element_id))
         else:
             connection.execute("DELETE FROM project_elements WHERE element_id=?", (element_id,))
@@ -511,7 +362,7 @@ def read_timeline(connection: sqlite3.Connection, project_id: str) -> dict[str, 
     elements = []
     for row in connection.execute("""
         SELECT e.* FROM project_elements AS e
-        WHERE EXISTS (SELECT 1 FROM json_each(e.project_bins_json) AS p WHERE p.key=?)
+        WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p WHERE p.key=?)
         ORDER BY e.path, e.element_id
     """, (project_id,)):
         element = _element_details(row)

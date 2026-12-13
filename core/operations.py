@@ -1,10 +1,10 @@
-"""后端运行时调度 Premiere 操作和本地任务。"""
+"""后端运行时调度 Premiere、After Effects 和本地任务。"""
 
 import asyncio
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import copy_context
 from copy import deepcopy
 from dataclasses import dataclass
@@ -15,8 +15,8 @@ from uuid import UUID, uuid4
 from database.models import utc_timestamp
 from exceptions import PremiereError
 
-Lane = Literal["premiere", "local"]
-_CAPACITY = {"premiere": 1, "local": 4}
+Lane = Literal["premiere", "after_effects", "local"]
+_CAPACITY: dict[Lane, int] = {"premiere": 1, "after_effects": 1, "local": 4}
 OPERATION_ID_HEADER = "X-Premiere-Operation-ID"
 OPERATION_ORDER_HEADER = "X-Premiere-Operation-Order"
 
@@ -48,32 +48,35 @@ class _Operation:
 
 class OperationQueue:
     def __init__(self) -> None:
-        self._pending: dict[Lane, deque[_Operation]] = {"premiere": deque(), "local": deque()}
-        self._running: dict[Lane, dict[UUID, _Operation]] = {"premiere": {}, "local": {}}
+        self._pending: dict[Lane, deque[_Operation]] = {lane: deque() for lane in _CAPACITY}
+        self._running: dict[Lane, dict[UUID, _Operation]] = {lane: {} for lane in _CAPACITY}
         self._active: dict[UUID, OperationHandle[Any]] = {}
-        self._premiere_executor: ThreadPoolExecutor | None = None
+        self._host_executors: dict[Lane, ThreadPoolExecutor] = {}
         self._accepting = False
         self._last_order = 0
         self._publish_status()
 
     @asynccontextmanager
     async def lifespan(self):
-        """关闭后端时等已接收的任务完成，再释放 Premiere 的进程所有权。"""
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="premiere-operation") as executor:
-            self._premiere_executor = executor
+        """关闭后端时等待所有已接收的任务完成。"""
+        with ExitStack() as stack:
+            self._host_executors = {
+                lane: stack.enter_context(ThreadPoolExecutor(max_workers=capacity, thread_name_prefix=f"{lane}-operation"))
+                for lane, capacity in _CAPACITY.items() if lane != "local"
+            }
             self._accepting = True
             try:
                 yield
             finally:
                 self._accepting = False
                 await asyncio.gather(*(job.wait() for job in self._active.values()), return_exceptions=True)
-                self._premiere_executor = None
+                self._host_executors.clear()
 
     def submit[T](
         self, name: str, execute: Callable[[], T], *, lane: Lane = "premiere", source: str = "tool",
         operation_id: UUID | None = None,
     ) -> OperationHandle[T]:
-        """登记任务并立即返回句柄，Premiere 通道按登记顺序执行。"""
+        """登记任务并立即返回句柄，各宿主的任务按登记顺序执行。"""
         if not self._accepting:
             raise PremiereError("operation_queue_unavailable", 503, "后端操作队列尚未启动或正在关闭。")
         key = operation_id or uuid4()
@@ -90,7 +93,10 @@ class OperationQueue:
         return handle
 
     def premiere_idle(self) -> bool:
-        return not (self._pending["premiere"] or self._running["premiere"])
+        return self.idle("premiere")
+
+    def idle(self, lane: Lane) -> bool:
+        return not (self._pending[lane] or self._running[lane])
 
     def status(self) -> dict[str, Any]:
         """读取已发布的队列快照，查询本身不占用执行通道。"""
@@ -117,7 +123,7 @@ class OperationQueue:
 
     async def _execute(self, lane: Lane, job: _Operation) -> None:
         try:
-            executor = self._premiere_executor if lane == "premiere" else None
+            executor = self._host_executors.get(lane)
             result = await asyncio.get_running_loop().run_in_executor(executor, job.execute)
         except Exception as error:
             job.handle.result.set_exception(error)

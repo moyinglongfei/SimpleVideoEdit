@@ -33,12 +33,13 @@ class ProjectToolSession:
 
     def invoke(self, tool: str, **arguments: Any) -> dict[str, Any]:
         """调用工具，并根据执行结果或冲突响应更新本地版本。"""
+        is_ae = tool.startswith("ae_")
         if tool == "premiere_batch_adjust":
             if self.project_id is not None and self.edit_version is not None:
                 arguments.setdefault("project_id", self.project_id)
                 if arguments["project_id"] == self.project_id:
                     arguments.setdefault("expected_version", self.edit_version)
-        elif tool not in _TOOLS_WITHOUT_VERSION_UPDATE | _PREMIERE_LIFECYCLE_TOOLS and tool not in {
+        elif not is_ae and tool not in _TOOLS_WITHOUT_VERSION_UPDATE | _PREMIERE_LIFECYCLE_TOOLS and tool not in {
             "premiere_read_project", "premiere_create_project", "premiere_switch_project", "premiere_read_effects",
             "premiere_read_effect_parameters", "premiere_read_clip",
         }:
@@ -50,7 +51,7 @@ class ProjectToolSession:
             arguments.setdefault("expected_version", self.edit_version)
         response = requests.post(f"{self.base_url}/api/tools/{tool}/invoke", json=arguments,
                                  timeout=(3, 10) if tool == "premiere_get_queue_status" else (3, None))
-        if response.status_code == 409:
+        if not is_ae and response.status_code == 409:
             detail = response.json().get("detail")
             if isinstance(detail, dict) and detail.get("code") == "version_conflict":
                 self.edit_version = detail["current_version"]
@@ -59,7 +60,7 @@ class ProjectToolSession:
         result = response.json()
         if tool in {"premiere_quit_app", "premiere_restart_app"}:
             self.project_id = self.edit_version = None
-        if ("project_id" in result and tool not in _TOOLS_WITHOUT_VERSION_UPDATE
+        if (not is_ae and "project_id" in result and tool not in _TOOLS_WITHOUT_VERSION_UPDATE
                 and (tool != "premiere_create_project" or result.get("workspace_switched"))):
             self.project_id = result["project_id"]
             if tool != "premiere_batch_adjust" or "edit_version" in result:

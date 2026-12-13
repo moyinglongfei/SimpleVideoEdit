@@ -2,15 +2,107 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-CREATE_PROJECTS = """
-    CREATE TABLE IF NOT EXISTS projects (
+CREATE_PR_PROJECT = """
+    CREATE TABLE IF NOT EXISTS pr_project (
         project_id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
         path TEXT NOT NULL,
         created_at TEXT,
         edited_at TEXT,
         saved_at TEXT,
-        script_id TEXT REFERENCES scripts(script_id) ON DELETE SET NULL
+        script_id TEXT REFERENCES scripts(script_id) ON DELETE SET NULL,
+        edit_version INTEGER NOT NULL DEFAULT 0,
+        snapshot_json TEXT
+    )
+"""
+CREATE_AE_PROJECT = """
+    CREATE TABLE IF NOT EXISTS ae_project (
+        project_id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        path_key TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        edited_at TEXT NOT NULL,
+        saved_at TEXT,
+        snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+        edit_version INTEGER NOT NULL DEFAULT 0
+    )
+"""
+CREATE_AE_REVISIONS = """
+    CREATE TABLE IF NOT EXISTS ae_project_revisions (
+        project_id TEXT NOT NULL REFERENCES ae_project(project_id) ON DELETE CASCADE,
+        edit_version INTEGER NOT NULL,
+        base_version INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('agent', 'after_effects')),
+        action TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        changes_json TEXT NOT NULL CHECK (json_valid(changes_json)),
+        PRIMARY KEY (project_id, edit_version)
+    )
+"""
+CREATE_AE_EFFECTS = """
+    CREATE TABLE IF NOT EXISTS ae_effect (
+        match_name TEXT PRIMARY KEY NOT NULL,
+        display_name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        effect_version TEXT,
+        ae_version TEXT NOT NULL,
+        synced_at TEXT NOT NULL
+    )
+"""
+CREATE_AE_COMPOSITION = """
+    CREATE TABLE IF NOT EXISTS ae_composition (
+        project_id TEXT NOT NULL REFERENCES ae_project(project_id) ON DELETE CASCADE,
+        comp_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        pixel_aspect REAL NOT NULL,
+        duration_seconds REAL NOT NULL,
+        frame_rate REAL NOT NULL,
+        layer_count INTEGER NOT NULL,
+        display_start_seconds REAL NOT NULL,
+        drop_frame INTEGER NOT NULL CHECK (drop_frame IN (0, 1)),
+        parent_comp_ids TEXT CHECK (
+            parent_comp_ids IS NULL OR
+            (json_type(parent_comp_ids) = 'array' AND json_array_length(parent_comp_ids) > 0)
+        ),
+        PRIMARY KEY (project_id, comp_id)
+    )
+"""
+CREATE_PROJECT_FOLDER = """
+    CREATE TABLE IF NOT EXISTS project_folder (
+        project_id TEXT NOT NULL REFERENCES ae_project(project_id) ON DELETE CASCADE,
+        folder_id INTEGER NOT NULL,
+        parent_folder_id INTEGER,
+        name TEXT NOT NULL,
+        PRIMARY KEY (project_id, folder_id),
+        FOREIGN KEY (project_id, parent_folder_id) REFERENCES project_folder(project_id, folder_id)
+            DEFERRABLE INITIALLY DEFERRED
+    )
+"""
+CREATE_AE_LAYER = """
+    CREATE TABLE IF NOT EXISTS ae_layer (
+        project_id TEXT NOT NULL,
+        comp_id INTEGER NOT NULL,
+        layer_id INTEGER NOT NULL,
+        layer_index INTEGER NOT NULL CHECK (layer_index >= 1),
+        element_id TEXT REFERENCES project_elements(element_id) ON DELETE SET NULL,
+        parent_layer_id INTEGER,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        in_point_seconds REAL NOT NULL,
+        out_point_seconds REAL NOT NULL,
+        start_time_seconds REAL NOT NULL,
+        stretch_percent REAL NOT NULL,
+        opacity_percent REAL,
+        source_json TEXT CHECK (source_json IS NULL OR json_valid(source_json)),
+        properties_json TEXT NOT NULL CHECK (json_valid(properties_json)),
+        effects_json TEXT NOT NULL CHECK (json_valid(effects_json)),
+        edited_at TEXT NOT NULL,
+        edit_version INTEGER,
+        PRIMARY KEY (project_id, comp_id, layer_id),
+        FOREIGN KEY (project_id, comp_id) REFERENCES ae_composition(project_id, comp_id) ON DELETE CASCADE
     )
 """
 CREATE_ELEMENTS = """
@@ -18,7 +110,7 @@ CREATE_ELEMENTS = """
         element_id TEXT PRIMARY KEY NOT NULL,
         path TEXT,
         path_key TEXT UNIQUE,
-        project_bins_json TEXT NOT NULL,
+        pr_project_bins_json TEXT NOT NULL,
         kind TEXT NOT NULL,
         source_size_bytes INTEGER,
         source_width INTEGER,
@@ -27,12 +119,13 @@ CREATE_ELEMENTS = """
         analyze TEXT CHECK (analyze IS NULL OR json_type(analyze) = 'text'),
         analysis_data_json TEXT CHECK (analysis_data_json IS NULL OR json_valid(analysis_data_json)),
         registered_project_ids_json TEXT NOT NULL DEFAULT '[]',
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        ae_projects TEXT NOT NULL DEFAULT '{}' CHECK (json_type(ae_projects) = 'object')
     )
 """
 CREATE_SEQUENCES = """
     CREATE TABLE IF NOT EXISTS project_sequences (
-        project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         sequence_id TEXT NOT NULL,
         name TEXT,
         width INTEGER,
@@ -44,7 +137,7 @@ CREATE_SEQUENCES = """
 """
 CREATE_CLIPS = """
     CREATE TABLE IF NOT EXISTS project_clips (
-        project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         sequence_id TEXT NOT NULL,
         clip_id TEXT NOT NULL,
         element_id TEXT NOT NULL REFERENCES project_elements(element_id) ON DELETE CASCADE,
@@ -72,7 +165,7 @@ CREATE_CLIPS = """
 CREATE_SCRIPTS = """
     CREATE TABLE IF NOT EXISTS scripts (
         script_id TEXT PRIMARY KEY NOT NULL,
-        project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         name TEXT NOT NULL
     )
 """
@@ -103,7 +196,7 @@ CREATE_SCRIPT_ITEMS = """
 """
 CREATE_REVISIONS = """
     CREATE TABLE IF NOT EXISTS project_revisions (
-        project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         edit_version INTEGER NOT NULL,
         base_version INTEGER NOT NULL,
         source TEXT NOT NULL CHECK (source IN ('agent', 'premiere')),
@@ -115,7 +208,7 @@ CREATE_REVISIONS = """
 """
 CREATE_PROJECT_BINS = """
     CREATE TABLE IF NOT EXISTS project_bins (
-        project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         bin_id TEXT NOT NULL,
         parent_bin_id TEXT,
         name TEXT NOT NULL,
@@ -127,7 +220,7 @@ CREATE_PROJECT_BINS = """
 CREATE_WORKSPACES = """
     CREATE TABLE IF NOT EXISTS workspaces (
         workspace_id TEXT PRIMARY KEY NOT NULL,
-        project_id TEXT REFERENCES projects(project_id) ON DELETE SET NULL,
+        project_id TEXT REFERENCES pr_project(project_id) ON DELETE SET NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))

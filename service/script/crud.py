@@ -1,7 +1,7 @@
 from database.repositories import scripts
+from database.repositories.project_catalog import registered_project_path
 from exceptions import PremiereError
 from model.script import CreateScriptArgs, EditScriptItemArgs, ScriptDraft
-from service.project import registered_project_path
 from tools.runtime.operation_log import record_project_path
 from utils.time import seconds_to_ticks
 

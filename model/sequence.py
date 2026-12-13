@@ -6,7 +6,7 @@ from pydantic import Field, field_validator, model_validator
 
 from utils.time import FRAME_RATES
 
-from .project import ProjectArgs, ProjectEditArgs
+from .pr_project import ProjectArgs, ProjectEditArgs
 
 
 class CreateSequenceArgs(ProjectEditArgs):

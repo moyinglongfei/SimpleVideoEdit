@@ -7,8 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from exceptions import PremiereError
+from exceptions.premiere_tools import SWITCH_PROJECT_FAILURES
+
 from ..connection import database_exists, read_connection, table_exists
-from ..models import CREATE_PROJECTS
 from .operation_log import project_operations
 from .project_timeline import read_timeline
 from .scripts import read_scripts
@@ -30,11 +32,6 @@ def _file_times(path: Path) -> tuple[str | None, str | None]:
     return created, _timestamp(datetime.fromtimestamp(stat.st_mtime, timezone.utc))
 
 
-def initialize_catalog(connection: sqlite3.Connection) -> None:
-    """初始化工程表。"""
-    connection.execute(CREATE_PROJECTS)
-
-
 @contextmanager
 def _read_catalog() -> Iterator[sqlite3.Connection | None]:
     """提供一次只读项目目录查询所需的数据库连接。"""
@@ -42,7 +39,7 @@ def _read_catalog() -> Iterator[sqlite3.Connection | None]:
         yield None
         return
     with read_connection() as connection:
-        yield connection if table_exists(connection, "projects") else None
+        yield connection if table_exists(connection, "pr_project") else None
 
 
 def list_projects() -> list[dict[str, Any]]:
@@ -51,13 +48,13 @@ def list_projects() -> list[dict[str, Any]]:
         if connection is None:
             return []
         projects = connection.execute("""
-            SELECT projects.*,
+            SELECT pr_project.*,
                    (SELECT COUNT(*) FROM project_elements AS e
-                    WHERE EXISTS (SELECT 1 FROM json_each(e.project_bins_json) AS p
-                                  WHERE p.key=projects.project_id)) AS element_count,
-                   (SELECT COUNT(*) FROM project_sequences WHERE project_id=projects.project_id) AS sequence_count
-            FROM projects
-            ORDER BY COALESCE(projects.edited_at, projects.saved_at, projects.created_at) DESC, projects.name
+                    WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p
+                                  WHERE p.key=pr_project.project_id)) AS element_count,
+                   (SELECT COUNT(*) FROM project_sequences WHERE project_id=pr_project.project_id) AS sequence_count
+            FROM pr_project
+            ORDER BY COALESCE(pr_project.edited_at, pr_project.saved_at, pr_project.created_at) DESC, pr_project.name
         """)
         result = []
         for row in projects:
@@ -72,8 +69,16 @@ def get_project_path(project_id: str) -> str | None:
     with _read_catalog() as connection:
         if connection is None:
             return None
-        row = connection.execute("SELECT path FROM projects WHERE project_id=?", (project_id,)).fetchone()
+        row = connection.execute("SELECT path FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         return row["path"] if row else None
+
+
+def registered_project_path(project_id: str) -> Path:
+    """查找已登记工程的路径。"""
+    path = get_project_path(project_id)
+    if path is None:
+        raise PremiereError("project_not_found", *SWITCH_PROJECT_FAILURES["project_not_found"])
+    return Path(path).resolve()
 
 
 def get_project_details(project_id: str) -> dict[str, Any] | None:
@@ -81,7 +86,7 @@ def get_project_details(project_id: str) -> dict[str, Any] | None:
     with _read_catalog() as connection:
         if connection is None:
             return None
-        project = connection.execute("SELECT * FROM projects WHERE project_id = ?", (project_id,)).fetchone()
+        project = connection.execute("SELECT * FROM pr_project WHERE project_id = ?", (project_id,)).fetchone()
         if project is None:
             return None
         project_data = dict(project)

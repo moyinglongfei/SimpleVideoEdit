@@ -1,19 +1,22 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import AfterEffectsDetails from './AfterEffectsDetails.vue'
 import OperationTable, { actionLabels } from './OperationTable.vue'
-import { date, kinds, number, projectUrl } from './catalogFormat.js'
+import { aeProjectUrl, date, kinds, number, projectUrl } from './catalogFormat.js'
 
-const props = defineProps({ projectId: { type: String, default: null } })
+const props = defineProps({ projectId: { type: String, default: null }, host: { type: String, default: 'pr' } })
+const isAE = computed(() => props.host === 'ae')
 const data = ref(null)
 const error = ref('')
 const revisions = ref([])
 
-watch(() => props.projectId, (id, _, onCleanup) => {
+watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
   data.value = null
   error.value = ''
   revisions.value = []
   const controller = new AbortController()
-  const path = id ? `/api/projects/${encodeURIComponent(id)}` : '/api/projects'
+  const catalog = host === 'ae' ? '/api/ae/projects' : '/api/projects'
+  const path = id ? `${catalog}/${encodeURIComponent(id)}` : catalog
   let timer
 
   async function refresh() {
@@ -29,12 +32,13 @@ watch(() => props.projectId, (id, _, onCleanup) => {
       if (controller.signal.aborted) return
       data.value = result
       const after = revisions.value.at(-1)?.edit_version ?? 0
-      if (id && result.project.edit_version > after) {
+      const version = host === 'ae' ? result.edit_version : result.project?.edit_version
+      if (id && version > after) {
         const history = await fetch(`${path}/changes?after_version=${after}`, { signal: controller.signal, cache: 'no-store' })
         if (!history.ok) throw new Error('Revision request failed')
         const { changes } = await history.json()
         if (controller.signal.aborted) return
-        revisions.value.push(...changes.filter((revision) => revision.edit_version <= result.project.edit_version))
+        revisions.value.push(...changes.filter((revision) => revision.edit_version <= version))
       }
       error.value = ''
     } catch {
@@ -101,8 +105,8 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
 </script>
 
 <template>
-  <a v-if="projectId" href="#/projects">← 所有项目</a>
-  <h1>{{ projectId ? (data?.project?.name ?? '项目详情') : '项目' }}</h1>
+  <a v-if="projectId" :href="isAE ? '#/ae/projects' : '#/projects'">← 所有项目</a>
+  <h1>{{ projectId ? ((isAE ? data?.project_name : data?.project?.name) ?? '项目详情') : '项目' }}</h1>
   <p v-if="error" role="status">{{ error }}</p>
   <p v-if="!data && !error" role="status">正在读取项目数据…</p>
 
@@ -110,16 +114,18 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
     <p v-if="!data.length">暂无已登记的项目。</p>
     <ul v-else class="project-list">
       <li v-for="project in data" :key="project.project_id">
-        <a class="panel project-link" :href="projectUrl(project.project_id)">
-          <strong>{{ project.name }}</strong>
-          <span>{{ project.element_count }} 个元素 · {{ project.sequence_count }} 条已记录序列</span>
-          <span class="path">{{ project.path }}</span>
+        <a class="panel project-link" :href="isAE ? aeProjectUrl(project.project_id) : projectUrl(project.project_id)">
+          <strong>{{ isAE ? project.project_name : project.name }}</strong>
+          <span>{{ project.element_count }} 个元素 · {{ isAE ? `${project.composition_count} 个合成` : `${project.sequence_count} 条序列` }}</span>
+          <span class="path">{{ isAE ? project.project_path : project.path }}</span>
           <span>最近编辑 {{ date(project.edited_at) }}</span>
           <span>版本 {{ project.edit_version ?? '—' }}</span>
         </a>
       </li>
     </ul>
   </template>
+
+  <AfterEffectsDetails v-else-if="data && projectId && isAE" :project="data" />
 
   <template v-else-if="data && projectId">
     <section class="panel" aria-labelledby="project-info">
@@ -199,6 +205,9 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
                   <li v-for="id in element.project_ids" :key="id">
                     <span v-if="id === projectId">{{ data.project.name }}</span>
                     <a v-else :href="projectUrl(id)">{{ id }}</a>
+                  </li>
+                  <li v-for="id in element.ae_project_ids" :key="`ae-${id}`">
+                    <a :href="aeProjectUrl(id)">AE · {{ id }}</a>
                   </li>
                 </ul>
               </td>
@@ -340,6 +349,9 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
       </article>
     </section>
 
+  </template>
+
+  <template v-if="data && projectId">
     <section class="panel" aria-labelledby="revision-heading">
       <h2 id="revision-heading">版本变化</h2>
       <p v-if="!revisions.length">暂无已记录的版本变化。</p>
@@ -347,7 +359,7 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
         <summary>
           <strong>版本 {{ revision.base_version }} → {{ revision.edit_version }}</strong>
           <span>{{ actionLabels[revision.action] ?? revision.action }}</span>
-          <span>{{ revision.source === 'agent' ? '工具' : 'Premiere 内变更' }} · {{ date(revision.created_at) }}</span>
+          <span>{{ revision.source === 'agent' ? '工具' : (isAE ? 'AE 内变更' : 'Premiere 内变更') }} · {{ date(revision.created_at) }}</span>
         </summary>
         <p v-if="!revision.changes.length">本次操作未改变已跟踪的属性。</p>
         <details v-for="change in revision.changes" :key="JSON.stringify(change.path)" class="properties">
@@ -360,7 +372,7 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
       </details>
     </section>
 
-    <section class="panel" aria-labelledby="project-operations">
+    <section v-if="!isAE" class="panel" aria-labelledby="project-operations">
       <h2 id="project-operations">操作记录</h2>
       <OperationTable :operations="data.operations" :show-project="false" />
     </section>

@@ -6,50 +6,7 @@ from exceptions import PremiereError
 from utils.time import TICKS_PER_SECOND
 
 from ..connection import read_connection, write_connection
-from ..models import CREATE_CHAPTERS, CREATE_SCRIPT_ITEMS, CREATE_SCRIPTS
 from .workspaces import require_current_project
-
-
-def initialize_scripts(connection: sqlite3.Connection) -> None:
-    """升级已有脚本，保留原文字、时间和素材引用。"""
-    legacy = any(row[1] == "text" for row in connection.execute("PRAGMA table_info(scripts)"))
-    if legacy:
-        connection.execute("ALTER TABLE chapters RENAME TO previous_chapters")
-        connection.execute("ALTER TABLE scripts RENAME TO previous_scripts")
-    connection.execute(CREATE_SCRIPTS)
-    connection.execute(CREATE_CHAPTERS)
-    connection.execute(CREATE_SCRIPT_ITEMS)
-    if not any(row[1] == "script_id" for row in connection.execute("PRAGMA table_info(projects)")):
-        connection.execute("ALTER TABLE projects ADD COLUMN script_id TEXT REFERENCES scripts(script_id) ON DELETE SET NULL")
-    if not legacy:
-        return
-
-    connection.execute("""
-        INSERT INTO scripts (script_id, project_id, name)
-        SELECT script_id, project_id, text FROM previous_scripts ORDER BY rowid
-    """)
-    connection.execute("""
-        INSERT INTO chapters (chapter_id, script_id, position, name)
-        SELECT lower(hex(randomblob(16))), script_id, position, '第 ' || position || ' 章'
-        FROM previous_chapters
-    """)
-    connection.execute("""
-        INSERT INTO script_items (
-            script_item_id, chapter_id, position, text, type, start_seconds, end_seconds,
-            start_ticks, end_ticks, audio_element_ids_json, other_element_ids_json
-        )
-        SELECT lower(hex(randomblob(16))), c.chapter_id, 1, old.text, old.type,
-               old.start_seconds, old.end_seconds, old.start_ticks, old.end_ticks,
-               old.audio_element_ids_json, old.other_element_ids_json
-        FROM previous_chapters AS old JOIN chapters AS c USING (script_id, position)
-    """)
-    connection.execute("""
-        UPDATE projects SET script_id=(
-            SELECT script_id FROM scripts WHERE scripts.project_id=projects.project_id ORDER BY rowid DESC LIMIT 1
-        ) WHERE script_id IS NULL
-    """)
-    connection.execute("DROP TABLE previous_chapters")
-    connection.execute("DROP TABLE previous_scripts")
 
 
 def _validate_elements(connection: sqlite3.Connection, project_id: str, items: list[tuple[int, dict]]) -> None:
@@ -63,7 +20,7 @@ def _validate_elements(connection: sqlite3.Connection, project_id: str, items: l
     kinds = dict(connection.execute("""
         SELECT e.element_id, e.kind FROM json_each(?) AS requested
         JOIN project_elements AS e ON e.element_id=requested.value
-        WHERE EXISTS (SELECT 1 FROM json_each(e.project_bins_json) AS p WHERE p.key=?)
+        WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p WHERE p.key=?)
     """, (json.dumps(sorted(ids)), project_id)))
 
     for chapter_position, item in items:
@@ -145,7 +102,7 @@ def insert_script(project_id: str, name: str, chapters: list[dict]) -> dict:
         require_current_project(connection, project_id)
         connection.execute("INSERT INTO scripts (project_id, script_id, name) VALUES (?, ?, ?)", (project_id, script_id, name))
         _write_chapters(connection, project_id, script_id, chapters)
-        connection.execute("UPDATE projects SET script_id=? WHERE project_id=?", (script_id, project_id))
+        connection.execute("UPDATE pr_project SET script_id=? WHERE project_id=?", (script_id, project_id))
         return read_scripts(connection, project_id, script_id)[0]
 
 
@@ -162,13 +119,13 @@ def get_script(project_id: str, script_id: str) -> dict | None:
 def get_script_context(project_id: str) -> dict:
     """为脚本规划返回当前脚本和可引用的素材 ID。"""
     with read_connection() as connection:
-        row = connection.execute("SELECT script_id FROM projects WHERE project_id=?", (project_id,)).fetchone()
+        row = connection.execute("SELECT script_id FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         script = None
         if row is not None and row["script_id"] is not None:
             script = next(iter(read_scripts(connection, project_id, row["script_id"])), None)
         assets = [dict(asset) for asset in connection.execute("""
             SELECT e.element_id, e.path, e.kind, e.source, json_extract(e.analyze, '$') AS analyze FROM project_elements AS e
-            WHERE EXISTS (SELECT 1 FROM json_each(e.project_bins_json) AS p WHERE p.key=?)
+            WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p WHERE p.key=?)
             ORDER BY e.path, e.element_id
         """, (project_id,))]
     return {"script": script, "script_assets": assets}
@@ -241,7 +198,7 @@ def delete_script(project_id: str, script_id: str) -> bool:
         result = connection.execute("DELETE FROM scripts WHERE project_id=? AND script_id=?", (project_id, script_id))
         if result.rowcount:
             connection.execute("""
-                UPDATE projects SET script_id=(
+                UPDATE pr_project SET script_id=(
                     SELECT script_id FROM scripts WHERE project_id=? ORDER BY rowid DESC LIMIT 1
                 ) WHERE project_id=? AND script_id IS NULL
             """, (project_id, project_id))

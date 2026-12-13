@@ -10,11 +10,11 @@ from core.operations import OPERATION_ID_HEADER, OPERATION_ORDER_HEADER, Operati
 from database.connection import DatabaseError
 from database.models import Operation
 from database.repositories.operation_log import recent_operations
-from exceptions import PremiereError, WorkspaceProjectNotFound
-from model.project import ProjectEditArgs
+from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
+from model.pr_project import ProjectEditArgs
 from model.tool import BatchTaskArgs, BatchToolArgs, LegacyVersion
-from tools import get_queue_status
-from tools.runtime.dispatch import TOOLS, dispatch, tool_uses_premiere
+from tools.pr import get_queue_status
+from tools.runtime.dispatch import AE_PROJECT_EDITS, TOOLS, dispatch, tool_lane
 from tools.runtime.operation_log import log_tool_arguments, log_tool_result, record_operation
 
 
@@ -91,8 +91,7 @@ def _submit_tool_operation[T](
     name: str, arguments: dict[str, Any], execute: Callable[[], T], *, operation_id: UUID | None = None,
 ) -> OperationHandle[T]:
     try:
-        lane = "premiere" if tool_uses_premiere(name, arguments) else "local"
-        return operation_queue.submit(name, execute, lane=lane, operation_id=operation_id)
+        return operation_queue.submit(name, execute, lane=tool_lane(name, arguments), operation_id=operation_id)
     except PremiereError as error:
         raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
 
@@ -125,7 +124,9 @@ def _invoke_tool(
     model = TOOLS[name].INPUT_MODEL
     expected_version = None
     try:
-        if issubclass(model, ProjectEditArgs) or (issubclass(model, BatchToolArgs) and "expected_version" in arguments):
+        if issubclass(model, ProjectEditArgs) or (
+            "expected_version" in arguments and (name in AE_PROJECT_EDITS or issubclass(model, BatchToolArgs))
+        ):
             legacy = {key: value for key, value in arguments.items() if key == "expected_version"}
             expected_version = LegacyVersion.model_validate(legacy).expected_version
             arguments = {key: value for key, value in arguments.items() if key != "expected_version"}
@@ -140,7 +141,7 @@ def _invoke_tool(
         return dispatch(name, inputs, expected_version=expected_version, include_changes=include_changes, progress=progress)
     except WorkspaceProjectNotFound as error:
         raise HTTPException(404, {"code": "workspace_not_found", "message": str(error)}) from error
-    except PremiereError as error:
+    except (PremiereError, AfterEffectsError) as error:
         raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
     except DatabaseError as error:
         raise HTTPException(503, {"code": "project_catalog_unavailable", "message": "暂时无法读取工程版本。"}) from error

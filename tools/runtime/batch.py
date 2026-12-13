@@ -10,11 +10,11 @@ from core.workspace import get_current_workspace, require_workspace_project_id
 from database.connection import DatabaseError
 from exceptions import PremiereError, WorkspaceProjectNotFound
 from model.element import NativePlacementArgs
-from model.project import ProjectArgs, ProjectEditArgs
+from model.pr_project import ProjectArgs, ProjectEditArgs
 from model.tool import BatchToolArgs
-from service.adapters.index import backend_scope
-from service.adapters.pymiere.connection import BatchEditSession, batch_edit_scope
-from service.project import autosave_project, changes_since, read_snapshot, refresh_project, sync_project
+from service.pr.adapters.index import backend_scope
+from service.pr.adapters.pymiere.connection import BatchEditSession, batch_edit_scope
+from service.pr.project import autosave_project, changes_since, read_snapshot, refresh_project, sync_project
 
 from .operation_log import log_batch_steps, log_tool_arguments, log_tool_result, record_operation, record_project_path
 
@@ -177,10 +177,10 @@ def batch_adjust(
     progress: Callable[[int, str | None], None] | None = None,
 ) -> dict:
     """在同一个队列任务中执行批量步骤。"""
-    from .dispatch import TOOLS, dispatch_step, start_batch_edit
+    from .dispatch import PR_TOOLS, dispatch_step, start_batch_edit
 
     return _execute_batch(
-        args, models={name: tool.INPUT_MODEL for name, tool in TOOLS.items()}, batch_name="premiere_batch_adjust",
+        args, models={name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()}, batch_name="premiere_batch_adjust",
         invoke=dispatch_step, start_edit=start_batch_edit,
         expected_version=expected_version, include_changes=include_changes, progress=progress,
     )

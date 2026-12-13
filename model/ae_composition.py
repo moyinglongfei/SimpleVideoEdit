@@ -1,0 +1,58 @@
+from typing import Annotated
+
+from pydantic import Field, model_validator
+
+from utils.time import FRAME_RATES
+
+from .ae_layer import NonnegativeSeconds, PlaceLayerArgs
+from .ae_project import CompId, ReadProjectArgs, SwitchCompositionArgs
+
+
+class CreateCompositionArgs(ReadProjectArgs):
+    comp_name: str = Field(pattern=r"\S", description="新合成的名称。")
+    width: int = Field(default=1920, ge=4, le=30000)
+    height: int = Field(default=1080, ge=4, le=30000)
+    pixel_aspect: float = Field(default=1.0, ge=0.01, le=100, allow_inf_nan=False, description="像素宽高比。")
+    duration_seconds: float = Field(default=10.0, gt=0, le=10800, allow_inf_nan=False)
+    frame_rate: float = Field(default=30.0, ge=1, le=99, allow_inf_nan=False)
+    drop_frame: bool = Field(default=False, description="使用丢帧时间码，仅支持 29.97 与 59.94 fps。")
+
+    @model_validator(mode="after")
+    def validate_timing(self) -> "CreateCompositionArgs":
+        numerator, denominator, _ = FRAME_RATES.get(self.frame_rate, (self.frame_rate, 1, 0))
+        if self.duration_seconds * numerator / denominator < 1 - 1e-9:
+            raise ValueError("合成至少要包含一帧。")
+        if self.drop_frame and self.frame_rate not in (29.97, 59.94):
+            raise ValueError("丢帧时间码仅支持 29.97 与 59.94 fps。")
+        return self
+
+
+class PlacePrecompositionArgs(PlaceLayerArgs):
+    source_comp_id: CompId = Field(description="作为图层来源的合成 ID。")
+    source_start_seconds: NonnegativeSeconds = 0
+
+
+class PrecomposeLayersArgs(SwitchCompositionArgs):
+    layer_ids: list[CompId] = Field(min_length=1, description="要移入新预合成的稳定图层 ID。")
+    comp_name: str = Field(pattern=r"\S", description="新预合成的名称。")
+
+    @model_validator(mode="after")
+    def check_layer_ids(self) -> "PrecomposeLayersArgs":
+        if len(set(self.layer_ids)) != len(self.layer_ids):
+            raise ValueError("layer_ids 中不能重复指定同一图层。")
+        return self
+
+
+class CaptureFrameArgs(ReadProjectArgs):
+    comp_id: CompId | None = Field(default=None, description="可选。核对当前活动合成。")
+    time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
+                                      description="从合成起点算起的秒数。省略时使用播放头位置。")
+    times_seconds: list[Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = Field(
+        default=None, min_length=1, max_length=12, description="按顺序抓取多个时间点，合成为一张带标签的 PNG。",
+    )
+
+    @model_validator(mode="after")
+    def choose_times(self) -> "CaptureFrameArgs":
+        if self.time_seconds is not None and self.times_seconds is not None:
+            raise ValueError("请在 time_seconds 和 times_seconds 中选择一项。")
+        return self

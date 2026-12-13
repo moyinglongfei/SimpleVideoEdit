@@ -1,0 +1,114 @@
+function footagePath(item) {
+    if (item.file) return String(item.file.fsName);
+    if (item.footageMissing && item.mainSource instanceof FileSource && item.mainSource.missingFootagePath) {
+        return String(item.mainSource.missingFootagePath);
+    }
+    return null;
+}
+
+function layerKind(layer, source) {
+    if (layer instanceof TextLayer) return "text";
+    if (layer instanceof ShapeLayer) return "shape";
+    if (layer instanceof CameraLayer) return "camera";
+    if (layer instanceof LightLayer) return "light";
+    if (layer.nullLayer) return "null";
+    if (layer.adjustmentLayer) return "adjustment_layer";
+    if (source instanceof CompItem) return "precomposition";
+    if (source instanceof FootageItem) {
+        if (source.mainSource instanceof SolidSource) return "solid";
+        if (source.mainSource.isStill && source.hasVideo) return "image";
+        if (source.hasVideo) return "video";
+        if (source.hasAudio) return "audio";
+        return "footage";
+    }
+    return "other";
+}
+
+function layerId(layer) {
+    return layer && typeof layer.id === "number" ? layer.id : null;
+}
+
+function propertyState(property) {
+    var value = null;
+    if (!property.isTimeVarying) {
+        try { value = property.value; } catch (error) {}
+    }
+    return {value: value, keyframe_count: property.numKeys,
+        expression_enabled: property.canSetExpression && property.expressionEnabled};
+}
+
+function layerTransform(layer) {
+    var transform = layer.property("ADBE Transform Group"), result = {};
+    if (!transform) return result;
+    var attributes = {
+        anchor_point: "ADBE Anchor Point", position: "ADBE Position", scale_percent: "ADBE Scale",
+        rotation_degrees: "ADBE Rotate Z", rotation_x_degrees: "ADBE Rotate X", rotation_y_degrees: "ADBE Rotate Y",
+        orientation_degrees: "ADBE Orientation", opacity_percent: "ADBE Opacity"
+    };
+    for (var name in attributes) {
+        if (!attributes.hasOwnProperty(name)) continue;
+        var property = transform.property(attributes[name]);
+        if (!property) continue;
+        if (name === "position" && property.dimensionsSeparated) {
+            var axes = ["x", "y", "z"];
+            var dimensions = property.propertyValueType === PropertyValueType.ThreeD_SPATIAL ? 3 : 2;
+            for (var i = 0; i < dimensions; i++) {
+                var follower = property.getSeparationFollower(i);
+                if (follower) result["position_" + axes[i]] = propertyState(follower);
+            }
+        } else {
+            result[name] = propertyState(property);
+        }
+    }
+    return result;
+}
+
+function layerEffects(layer) {
+    var group = layer.property("ADBE Effect Parade"), effects = [];
+    if (!group) return effects;
+    for (var i = 1; i <= group.numProperties; i++) {
+        var effect = group.property(i);
+        if (!effect) continue;
+        var state = {index: i, name: effect.name, match_name: effect.matchName, enabled: effect.enabled, parameters: []};
+        walkProperties(effect, [], function (property, path) {
+            try {
+                if (property.isTimeVarying || valueType(property) === "NO_VALUE") return;
+                state.parameters.push({property_path: path, value: propertyValue(property, property.value)});
+            } catch (error) {}
+        });
+        effects.push(state);
+    }
+    return effects;
+}
+
+function layerState(layer) {
+    var av = layer instanceof AVLayer, source = av ? layer.source : null;
+    var result = {layer_id: layerId(layer), index: layer.index, name: layer.name, kind: layerKind(layer, source),
+        in_point_seconds: layer.inPoint, out_point_seconds: layer.outPoint, start_time_seconds: layer.startTime,
+        stretch_percent: layer.stretch, enabled: layer.enabled, locked: layer.locked, solo: layer.solo, shy: layer.shy,
+        parent_layer_id: layerId(layer.parent), parent_layer_index: layer.parent ? layer.parent.index : null,
+        has_video: layer.hasVideo, has_audio: av ? layer.hasAudio : null, audio_enabled: av ? layer.audioEnabled : null,
+        three_d_layer: av ? layer.threeDLayer : null, time_remap_enabled: av ? layer.timeRemapEnabled : null,
+        width: av ? layer.width : null, height: av ? layer.height : null,
+        blending_mode: av ? String(layer.blendingMode) : null, label: layer.label, comment: layer.comment,
+        source: null, transform: layerTransform(layer), effects: layerEffects(layer), animation: layerAnimation(layer)};
+    if (source instanceof CompItem) {
+        result.source = {kind: "composition", comp_id: source.id, name: source.name};
+    } else if (source instanceof FootageItem) {
+        result.source = {kind: "footage", item_id: source.id, name: source.name, path: footagePath(source),
+            missing: source.footageMissing};
+    }
+    if (layer instanceof TextLayer) {
+        var text = layer.property("ADBE Text Properties").property("ADBE Text Document");
+        result.text = null;
+        if (text && !text.isTimeVarying) {
+            try {
+                var document = text.value;
+                result.text = document.text;
+                result.text_style = {font: document.font, font_size: document.fontSize,
+                    fill_color: document.applyFill ? document.fillColor : null};
+            } catch (error) {}
+        }
+    }
+    return result;
+}

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .project import ProjectArgs
+from .pr_project import ProjectArgs
 
 
 class LegacyVersion(BaseModel):

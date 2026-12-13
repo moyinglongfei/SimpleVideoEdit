@@ -1,4 +1,4 @@
-# 项目表 `projects`
+# Premiere 工程表 `pr_project`
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
@@ -11,28 +11,127 @@
 | `edit_version` | `INTEGER NOT NULL` | 当前工程编辑版本。 |
 | `snapshot_json` | `TEXT` | 后端内部使用的最近一次 Premiere 快照，用于识别手动改动。 |
 
+# After Effects 工程表 `ae_project`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `project_id` | `TEXT PRIMARY KEY NOT NULL` | 后端为 AE 工程分配的 ID。 |
+| `name`、`path` | `TEXT NOT NULL` | 工程名称和规范化的 .aep 绝对路径。 |
+| `path_key` | `TEXT NOT NULL UNIQUE` | 用于按路径识别原工程的键。另存到新路径时分配新的 ID。 |
+| `created_at`、`edited_at` | `TEXT NOT NULL` | 工程创建时间与最近一次检测到工程变化的时间。 |
+| `saved_at` | `TEXT` | 工程文件最后修改时间。 |
+| `edit_version` | `INTEGER NOT NULL DEFAULT 0` | 后端维护的 AE 工程编辑版本。 |
+| `snapshot_json` | `TEXT NOT NULL` | AE 工程状态、合成及其有序图层明细、项目面板文件夹及素材路径与位置。 |
+
+AE 项目面板的文件夹结构见[工程文件夹表](asset_catalog.md#ae-工程文件夹表-project_folder)，文件素材位置记录在[素材元素表](#素材元素表-project_elements)的 `ae_projects` 字段中。
+
+# AE 工程版本表 `ae_project_revisions`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `project_id`、`edit_version` | `TEXT NOT NULL`、`INTEGER NOT NULL` | 工程和版本号，构成主键。 |
+| `base_version` | `INTEGER NOT NULL` | 变更前的后端工程版本。 |
+| `source`、`action` | `TEXT NOT NULL` | 工具写入用 `agent` 和工具名，检测到的外部修改用 `after_effects` 和 `ae_change`。 |
+| `created_at` | `TEXT NOT NULL` | 同步该版本的时间。 |
+| `changes_json` | `TEXT NOT NULL` | 字段的 `path`、`before` 和 `after`，合成、图层和文件夹以稳定 ID 定位。 |
+
+应用启动流程各自挂载 PR 和 AE 观察器。已手动打开应用时，也可调用对应的 `premiere_start_app` 或 `ae_start_app` 挂载。AE 仅在自己的队列空闲时读取 `Project.revision`，计数或工程变化时读快照，并以 3 秒为兜底扫描阈值。只切换活动合成或改变保存状态时，不生成编辑版本。编辑前先读取实时快照并核对当前版本，冲突返回版本之后的变更。直接调用 API 时传 `expected_version`，MCP 在连接内记录已送达的工程版本。
+
+版本增量可通过 `GET /api/ae/projects/{project_id}/changes?after_version=0` 查询。
+
+# After Effects 合成表 `ae_composition`
+
+主键为 `(project_id, comp_id)`。工程快照同步时一起写入合成目录，删除工程记录时同时清理其合成。
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `project_id` | `TEXT NOT NULL` | 所属工程，外键关联 `ae_project.project_id`。 |
+| `comp_id` | `INTEGER NOT NULL` | AE 工程内的 `CompItem.id`。 |
+| `name` | `TEXT NOT NULL` | 合成名称。 |
+| `width`、`height` | `INTEGER NOT NULL` | 合成画面宽高，单位为像素。 |
+| `pixel_aspect`、`frame_rate` | `REAL NOT NULL` | 像素宽高比和实际帧率。 |
+| `duration_seconds`、`display_start_seconds` | `REAL NOT NULL` | 合成持续时间和显示时间码起点，单位为秒。 |
+| `layer_count` | `INTEGER NOT NULL` | 合成中的图层数。 |
+| `drop_frame` | `INTEGER NOT NULL` | 是否使用丢帧时间码，`1` 表示启用。 |
+| `parent_comp_ids` | `TEXT` | 直接引用本合成的父合成 ID，按 ID 排序的 JSON 数组。独立根合成存 `NULL`，接口返回数组或 `null`。 |
+
+工程快照中的 `active_comp_id` 指向最近一次读取或切换时的活动合成。
+
+`ae_read_project` 在合成的 `layers` 中返回同步到 `ae_layer` 的图层。
+
+# After Effects 图层表 `ae_layer`
+
+主键为 `(project_id, comp_id, layer_id)`。读取实时工程和保存图层操作会同步这张表。删除合成时同时删除它的图层记录。
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `project_id`、`comp_id` | `TEXT NOT NULL`、`INTEGER NOT NULL` | 所属工程和合成，共同关联 `ae_composition`。 |
+| `layer_id` | `INTEGER NOT NULL` | AE 的稳定 `Layer.id`，需要 AE 22.0 或更新。 |
+| `layer_index` | `INTEGER NOT NULL` | 合成图层顺序，顶部为 1，接口中名为 `index`。 |
+| `element_id` | `TEXT` | 来源素材或原生元素，关联 `project_elements.element_id`。媒体文件按路径共用元素，多次放置产生独立图层。 |
+| `parent_layer_id` | `INTEGER` | 同一合成内的父图层 ID。 |
+| `name`、`kind` | `TEXT NOT NULL` | AE 图层名称和类型。 |
+| `in_point_seconds`、`out_point_seconds` | `REAL NOT NULL` | 图层在合成时间上的生效区间，以秒表示。 |
+| `start_time_seconds` | `REAL NOT NULL` | 图层源时间起点在合成中的位置，可以早于图层入点。 |
+| `stretch_percent` | `REAL NOT NULL` | AE 时间伸缩比例，`100` 为正常播放。 |
+| `opacity_percent` | `REAL` | 静态图层不透明度。 |
+| `source_json` | `TEXT` | 来源文件项目项或嵌套合成的信息，可为空。 |
+| `properties_json` | `TEXT NOT NULL` | 开关、画面尺寸、变换、关键帧或表达式状态、原生文字内容及样式等。 |
+| `effects_json` | `TEXT NOT NULL` | 效果名称、匹配名、顺序和启用状态。 |
+| `edited_at`、`edit_version` | `TEXT NOT NULL`、`INTEGER` | 该行最近一次有变化的同步时间及对应的后端 AE 工程编辑版本。 |
+
+`ae_place_element` 用 `comp_id` 指定合成，`start_seconds` 决定放置时间，`duration_seconds` 可限制图层持续时间。视频和音频可用 `source_start_seconds` 从源素材中段开始。`ae_read_layer` 可读取单层或整组图层，`cached: true` 时按 `project_id` 查本地记录。
+
+`ae_place_precomposition` 用 `source_comp_id` 指定已有合成，将它作为图层放到 `comp_id`。`ae_precompose_layers` 用 `layer_ids` 指定原合成中的图层，并用 `comp_name` 命名新预合成。保存时同步内外合成、图层和 `parent_comp_ids`。
+
+`ae_copy_layer` 可传 `target_comp_id` 跨合成复制，省略时在原合成内复制。`ae_move_layer` 必须传另一个 `target_comp_id`，确认新图层后才删除源图层。两个工具都可传 `target_index` 调整目标图层顺序。移动会返回因源图层移除而解除父子关系的 `detached_child_layer_ids`。
+
+`ae_update_layer` 用 `parent_layer_id` 设置同一合成内的父图层，显式传 `null` 解除父子关系。AE 会按原生父子绑定规则补偿变换，父子循环会被拒绝。
+
+# AE 效果目录表 `ae_effect`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `match_name` | `TEXT PRIMARY KEY NOT NULL` | AE 效果的语言无关内部名称。 |
+| `display_name`、`category` | `TEXT NOT NULL` | 当前 AE 显示的效果名称和分类。 |
+| `effect_version` | `TEXT` | 效果插件报告的版本。 |
+| `ae_version`、`synced_at` | `TEXT NOT NULL` | 读取目录的 AE 版本和时间。 |
+
+`ae_read_effects` 同步已安装效果，传 `cached: true` 时读取 SQLite。转场类效果沿用同一目录，通过 `ae_add_effect` 施加在目标图层。动画预设是能包含多个效果、关键帧和表达式的 `.ffx` 文件，可用 `ae_read_animation_presets` 查找，用 `ae_apply_animation_preset` 应用到指定图层。
+
+`ae_read_effect_parameters` 返回图层上各效果实例的 `effect_index`、参数的完整 `property_path` 和相对于该效果的 `parameter_path`。`ae_update_effect` 用 `parameter_path` 写静态参数，也可切换效果开关。`ae_delete_effect` 按实例顺序删除效果，可传 `match_name` 核对目标。
+
+## AE 关键帧和缓动
+
+1. 用 `ae_read_keyframe_properties` 或 `ae_read_effect_parameters` 查询 AE 实际属性路径和关键帧。属性路径可混用匹配名和 1-based 编号，可定位变换、形状、蒙版、文字、效果参数和时间重映射。
+2. 用 `ae_add_keyframes` 提交 `property_path` 和按合成秒数递增的 `keyframes`。默认保留其他关键帧，传 `replace_existing: true` 可以重建目标属性的关键帧。时间重映射使用 `['ADBE Time Remapping']`，按需传 `enable_time_remap: true`。
+3. 缓动可用 `ae_list_eases` 查询。内置 `linear`、`hold` 和 `ease`、`sine`、`power1–4`、`expo`、`circ` 的 `.in`、`.out`、`.inOut` 变体。命名缓动是 AE 原生 Bézier 近似。可在每一段传 `curve: {x1, y1, x2, y2}`，或在每帧直接传 `in_ease`、`out_ease` 的 `speed` 和 `influence`。
+
+写入后回读 AE 实际关键帧。图层的 `animation` 明细记录时间、值、插值、缓动和空间切线，用于检测曲线编辑。表达式启用中的属性、AE 插件不公开的值，以及离散属性上不支持的插值，会给出对应错误。
+
 # 素材元素表 `project_elements`
 
 主键为 `element_id`。同一规范化文件路径对应一行素材元素。
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
-| `element_id` | `TEXT PRIMARY KEY NOT NULL` | 全局素材标识，供片段引用。 |
+| `element_id` | `TEXT PRIMARY KEY NOT NULL` | PR 和 AE 共用的素材标识。PR 片段和 AE 图层的文件来源都可引用它。 |
 | `path` | `TEXT` | 素材文件的规范化绝对路径。Premiere 内部素材可为空。 |
 | `path_key` | `TEXT UNIQUE` | 用于素材去重的路径键，遵循系统路径的大小写规则。 |
-| `project_bins_json` | `TEXT NOT NULL` | JSON 对象。工程 ID 为键，对应素材箱 ID 列表。空列表表示素材在该工程里未分配素材箱。 |
+| `pr_project_bins_json` | `TEXT NOT NULL` | JSON 对象。键是关联的 PR 工程 ID，值是该工程的素材箱 ID 数组。值为 `[]` 表示已关联工程、尚未分配素材箱。 |
+| `ae_projects` | `TEXT NOT NULL DEFAULT '{}'` | JSON 对象。键是关联的 AE 工程 ID，值是该工程的文件夹 ID 数组。值为 `[]` 表示已关联工程，当前没有文件夹 ID。 |
 | `kind` | `TEXT NOT NULL` | 素材类型，例如图片、视频、音频、字幕或图形。 |
 | `source_size_bytes` | `INTEGER` | 素材文件大小，单位为字节。 |
 | `source_width`、`source_height` | `INTEGER` | 原素材宽高，单位为像素。 |
 | `source` | `TEXT` | 素材的发现来源，例如素材页 URL、用户附件或本地素材库。未填写时为 `NULL`。 |
 | `analyze` | `TEXT` | 通用素材分析描述，以 JSON 字符串存储，工程接口返回自然语言文本。未分析时为 `NULL`。 |
 | `analysis_data_json` | `TEXT` | 可选的结构化分析结果，工程接口通过 `analysis_data` 返回。 |
-| `registered_project_ids_json` | `TEXT NOT NULL` | 工具主动登记素材的工程 ID 数组，库内登记可跨 Premiere 快照同步保留。 |
+| `registered_project_ids_json` | `TEXT NOT NULL DEFAULT '[]'` | 需要保留登记的 PR 工程 ID 的 JSON 数组。即使 Premiere 快照中没有该素材，后端仍保留它与这些工程的关联。 |
 | `created_at` | `TEXT NOT NULL` | 元素首次登记时间。 |
 
-同一素材跨序列、跨工程放置时共用一个元素。导入项目面板就会登记素材，放置后关联真实片段。工程详情返回当前工程的元素，每个元素提供 `project_ids`、`bin_ids_by_project` 和在当前工程内使用该素材的 `clip_ids`。
+同一文件在多个 PR 或 AE 工程中共用一个素材 ID。接口根据 `pr_project_bins_json` 返回 `pr_project_ids`、`bin_ids_by_project` 和兼容字段 `project_ids`，同时返回 `ae_projects` 对象及其工程 ID 列表 `ae_project_ids`。PR 工程详情另外返回当前工程的 `clip_ids`。AE 工程快照中，引用已登记文件的图层通过 `layers[].source.element_id` 关联素材。
 
-`premiere_register_element` 可按本地文件绝对路径登记，或用已有 `element_id` 更新。每次主动登记都须提供 `source` 和 `analyze`。路径相同的素材共用一个元素 ID。
+`premiere_register_element` 可按本地文件绝对路径登记，或用已有 `element_id` 更新。每次主动登记都须提供 `source` 和 `analyze`，并把当前 PR 工程加入 `registered_project_ids_json`。`premiere_analyze_audio` 首次把素材关联到当前 PR 工程时也会记录该工程。
 
 调用 `premiere_analyze_audio` 时可传 `element_id` 或 `media_path`。未登记的素材会加入当前工作间的工程素材目录。返回的 `analyze` 为描述文本，`analysis_data` 提供 `bpm`、`beat_times_seconds`、`onset_times_seconds`、`duration_seconds` 和 `sample_rate_hz`。节拍和起音时间点从原音频文件起点计时。默认直接返回已存记录，`force: true` 会重新计算并覆盖描述和数据。以前只做过节拍分析的素材也可用 `force: true` 补算起音。
 
@@ -42,7 +141,7 @@
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
-| `project_id` | `TEXT NOT NULL` | 所属工程 ID，关联 `projects`。 |
+| `project_id` | `TEXT NOT NULL` | 所属工程 ID，关联 `pr_project`。 |
 | `sequence_id` | `TEXT NOT NULL` | Premiere 序列 ID。 |
 | `name` | `TEXT` | 序列名称。 |
 | `width`、`height` | `INTEGER` | 序列宽高，单位为像素。 |
@@ -81,7 +180,7 @@
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
-| `project_id` | `TEXT NOT NULL` | 所属工程，外键关联 `projects.project_id`。 |
+| `project_id` | `TEXT NOT NULL` | 所属工程，外键关联 `pr_project.project_id`。 |
 | `edit_version` | `INTEGER NOT NULL` | 本次写入后的版本，与工程 ID 组成主键。 |
 | `base_version` | `INTEGER NOT NULL` | 本次写入前的工程版本。 |
 | `source` | `TEXT NOT NULL` | `agent` 表示工具写入，`premiere` 表示检测到的 Premiere 内变更。 |

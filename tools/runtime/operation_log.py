@@ -14,13 +14,15 @@ from database.repositories.operation_log import insert_operation
 _logger = logging.getLogger(__name__)
 _current_operation: ContextVar[Operation | None] = ContextVar("operation_log", default=None)
 LOGGED_ARGUMENTS = {
-    "project_id", "sequence_id", "clip_id", "element_id", "project_item_id", "script_item_id", "force", "video_track", "audio_track",
+    "project_id", "sequence_id", "comp_id", "comp_name", "layer_id", "clip_id", "element_id", "project_item_id", "script_item_id", "force", "video_track", "audio_track",
     "placement_seconds", "start_seconds", "duration_seconds", "time_seconds", "times_seconds", "position", "scale_percent", "font_size", "fit_box",
     "rotation_degrees", "opacity_percent", "width", "height", "frame_rate", "expected_version", "switch_workspace",
     "property", "keyframes",
     "track_type", "effect_name", "component_index", "parameter_index", "component_match_name", "parameter_name",
     "target_track", "left_clip_id", "right_clip_id", "duration_frames", "cut_frame", "cut_seconds", "keep", "speed",
     "kind", "start_frame", "end_frame", "video_resolution", "image_max_dimension", "image_quality", "analyze_audio", "request_id",
+    "source_comp_id", "target_comp_id", "target_index", "layer_ids", "parent_layer_id",
+    "property_path", "ease", "effect_index", "match_name", "preset_path", "replace_existing",
 }
 
 
@@ -81,6 +83,8 @@ def log_tool_result(operation: Operation, result: dict) -> None:
         operation.arguments.setdefault("project_id", result["project_id"])
     if result.get("element_id") is not None:
         operation.arguments.setdefault("element_id", result["element_id"])
+    if result.get("layer_id") is not None:
+        operation.arguments.setdefault("layer_id", result["layer_id"])
     if result.get("script_id") is not None:
         operation.arguments.setdefault("script_id", result["script_id"])
     if "edit_version" in result:

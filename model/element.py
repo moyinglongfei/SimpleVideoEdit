@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
 
-from .project import ProjectArgs, ProjectEditArgs
+from .pr_project import ProjectArgs, ProjectEditArgs
 
 
 class Position(BaseModel):

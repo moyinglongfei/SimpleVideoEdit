@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from .clip import EffectClipArgs
 from .element import ElementTargetArgs, Position
-from .project import ProjectEditArgs
+from .pr_project import ProjectEditArgs
 
 
 class ReadEffectsArgs(BaseModel):

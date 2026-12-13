@@ -37,22 +37,36 @@ def table_exists(connection: sqlite3.Connection, name: str) -> bool:
 
 
 def initialize_database() -> None:
-    """在同一事务中初始化应用所需的表。"""
+    """在同一事务中创建当前结构缺少的表和索引。"""
     from .models import (
+        CREATE_AE_COMPOSITION,
+        CREATE_AE_EFFECTS,
+        CREATE_AE_LAYER,
+        CREATE_AE_PROJECT,
+        CREATE_AE_REVISIONS,
+        CREATE_CHAPTERS,
+        CREATE_CLIPS,
         CREATE_DOWNLOAD_CREDENTIALS,
         CREATE_EFFECTS,
+        CREATE_ELEMENTS,
         CREATE_OPERATION_LOG,
+        CREATE_PR_PROJECT,
+        CREATE_PROJECT_BINS,
+        CREATE_PROJECT_FOLDER,
+        CREATE_REVISIONS,
+        CREATE_SCRIPT_ITEMS,
+        CREATE_SCRIPTS,
+        CREATE_SEQUENCES,
         CREATE_WORKSPACES,
         WORKSPACES_CURRENT_INDEX,
     )
-    from .repositories.project_revisions import initialize_revisions
 
     with write_connection() as connection:
-        initialize_revisions(connection)
-        connection.execute("DROP TABLE IF EXISTS file_rules")
-        connection.execute("DROP TABLE IF EXISTS file_policy")
-        connection.execute(CREATE_WORKSPACES)
-        connection.execute(WORKSPACES_CURRENT_INDEX)
-        connection.execute(CREATE_OPERATION_LOG)
-        connection.execute(CREATE_EFFECTS)
-        connection.execute(CREATE_DOWNLOAD_CREDENTIALS)
+        for statement in (
+            CREATE_PR_PROJECT, CREATE_AE_PROJECT, CREATE_AE_REVISIONS, CREATE_AE_COMPOSITION, CREATE_PROJECT_FOLDER,
+            CREATE_ELEMENTS, CREATE_AE_LAYER, CREATE_AE_EFFECTS,
+            CREATE_SEQUENCES, CREATE_CLIPS, CREATE_PROJECT_BINS, CREATE_REVISIONS,
+            CREATE_SCRIPTS, CREATE_CHAPTERS, CREATE_SCRIPT_ITEMS,
+            CREATE_WORKSPACES, WORKSPACES_CURRENT_INDEX, CREATE_OPERATION_LOG, CREATE_EFFECTS, CREATE_DOWNLOAD_CREDENTIALS,
+        ):
+            connection.execute(statement)

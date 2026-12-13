@@ -1,0 +1,106 @@
+from base64 import b64encode
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+from exceptions import AfterEffectsError
+from model.ae_composition import CaptureFrameArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
+from tools.runtime.operation_log import record_project_path
+from utils.frame_preview import compose_frames, read_exported_frame
+from utils.time import FRAME_RATES
+
+from ..layer.crud import _run_layer_operation
+from ..project.crud import _call, _confirm_project, _error, _save_snapshot, _target_path
+
+
+def _composition_result(result: dict, path: Path | None, *, action: str | None = None) -> dict:
+    snapshot, comp = result.pop("snapshot", None), result.pop("composition", None)
+    if not isinstance(snapshot, dict) or not isinstance(comp, dict) or comp.get("comp_id") is None:
+        raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的合成状态。")
+    actual = _confirm_project(snapshot, path)
+    if actual is not None:
+        stored = _save_snapshot(snapshot, actual, action=action)
+        result.update(project_id=stored["project_id"], edit_version=stored["edit_version"])
+    return {**result, **comp, "project_path": str(actual) if actual else None,
+            "active_comp_id": snapshot.get("active_comp_id")}
+
+
+def create_composition(args: CreateCompositionArgs) -> dict:
+    """创建并打开一个合成，保存工程并同步合成目录。"""
+    path = _target_path(args)
+    values = args.model_dump(exclude={"project_id", "project_path"})
+    rate = FRAME_RATES.get(args.frame_rate)
+    if rate is not None:
+        values["frame_rate"] = rate[0] / rate[1]
+    result = _call("create_composition", {**values, "project_path": str(path) if path else None}, timeout=30)
+    if result.get("saved") is not True:
+        raise _error("ae_project_save_failed")
+    return _composition_result(result, path, action="ae_create_composition")
+
+
+def switch_composition(args: SwitchCompositionArgs) -> dict:
+    """在 AE 中打开指定合成并同步活动合成信息。"""
+    path = _target_path(args)
+    result = _call("switch_composition", {"project_path": str(path) if path else None, "comp_id": args.comp_id})
+    return _composition_result(result, path)
+
+
+def place_precomposition(args: PlacePrecompositionArgs) -> dict:
+    """把已有合成作为预合成图层放置，并同步引用关系。"""
+    values = args.model_dump(exclude={"project_id", "project_path", "comp_id"}, exclude_none=True)
+    return _run_layer_operation("place_precomposition", args, values)
+
+
+def precompose_layers(args: PrecomposeLayersArgs) -> dict:
+    """把指定图层移入新合成，并在原合成留下引用层。"""
+    return _run_layer_operation("precompose_layers", args, {"comp_name": args.comp_name, "layer_ids": args.layer_ids})
+
+
+def capture_frame(args: CaptureFrameArgs) -> dict:
+    """抓取 AE 当前合成的原生渲染帧，多帧组合成一张时间标注图。"""
+    path = _target_path(args)
+    times = args.times_seconds if args.times_seconds is not None else [args.time_seconds]
+    try:
+        with TemporaryDirectory(prefix="simplevideoedit-ae-frame-") as directory:
+            folders = [Path(directory) / str(index) for index in range(len(times))]
+            for folder in folders:
+                folder.mkdir()
+            result = _call("capture_composition_frame", {
+                "project_path": str(path) if path else None, "comp_id": args.comp_id,
+                "requests": [{"time_seconds": time, "output_stem": str(folder / "frame_[#####]")}
+                             for folder, time in zip(folders, times, strict=True)],
+            }, timeout=90 if len(times) > 1 else 45)
+            actual = _confirm_project(result, path)
+            if actual is not None:
+                record_project_path(actual)
+            frames = result.pop("frames")
+            if not isinstance(frames, list) or len(frames) != len(times):
+                raise ValueError("AE did not report all frames")
+            paths = []
+            for folder in folders:
+                files = [file for file in folder.iterdir()
+                         if file.is_file() and file.suffix.lower() in {".png", ".tif", ".tiff", ".psd", ".jpg", ".jpeg"}]
+                if len(files) != 1:
+                    raise ValueError("AE did not export exactly one image per frame")
+                source = files[0]
+                if source.suffix.lower() == ".png":
+                    paths.append(source)
+                else:
+                    converted = folder / "preview.png"
+                    with Image.open(source) as image, image.convert("RGBA") as preview:
+                        preview.save(converted, format="PNG")
+                    paths.append(converted)
+            if len(paths) == 1:
+                png, width, height = read_exported_frame(paths[0])
+                result.update(frames[0])
+            else:
+                png, width, height = compose_frames(paths, frames)
+                result["frames"] = frames
+    except (KeyError, OSError, TypeError, ValueError, Image.DecompressionBombError) as error:
+        raise _error("ae_frame_export_failed") from error
+    if args.project_id is not None:
+        result["project_id"] = args.project_id
+    return {
+        **result, "width": width, "height": height, "mime_type": "image/png", "image_base64": b64encode(png).decode("ascii"),
+    }

@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import ConfigDict, Field, model_validator
 
 from .element import ElementArgs, ElementTargetArgs
-from .project import ProjectEditArgs
+from .pr_project import ProjectEditArgs
 
 
 class EffectClipArgs(ElementTargetArgs):
