@@ -76,13 +76,13 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
     watchers: set[asyncio.Task[None]] = set()
     startup: asyncio.Task[None] | None = None
     ae_versions: dict[str, tuple[int, str]] = {}
-    ae_active_id: str | None = None
+    ae_context_id: str | None = None
     ae_context_order = -1
 
     def ae_response(name: str, arguments: dict, response: httpx.Response, body: Any) -> CallToolResult:
-        nonlocal ae_active_id, ae_context_order
+        nonlocal ae_context_id, ae_context_order
         order = response.headers.get(OPERATION_ORDER_HEADER, "")
-        update = order.isdecimal() and int(order) >= ae_context_order
+        update = name not in {"ae_create_script", "ae_edit_script_item"} and order.isdecimal() and int(order) >= ae_context_order
         if update:
             ae_context_order = int(order)
         if not isinstance(body, dict):
@@ -97,15 +97,15 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             project_id, path = payload.get("project_id"), payload.get("project_path")
             if payload.get("code") in {"project_context_required", "version_conflict"}:
                 if update and isinstance(project_id, str) and isinstance(path, str) and isinstance(version, int):
-                    ae_active_id = project_id
+                    ae_context_id = project_id
                     ae_versions[project_id] = (version, path)
                 if payload.get("code") == "version_conflict":
                     payload["code"] = "project_context_changed"
                     payload["context"] = _changed_fields(payload.pop("changes", []))
                 else:
                     payload["context"]["project"].pop("edit_version", None)
-            elif update and payload.get("code") == "ae_project_mismatch":
-                ae_active_id = None
+            elif update and payload.get("code") in {"ae_project_mismatch", "workspace_project_mismatch"}:
+                ae_context_id = None
             return _result(payload, failed=True)
 
         version = body.pop("edit_version", None)
@@ -115,20 +115,19 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             body["context"] = _changed_fields(revisions)
         if update:
             if name == "ae_quit_app" or (name == "ae_start_app" and not body.get("already_running")):
-                ae_active_id = None
+                ae_context_id = None
                 ae_versions.clear()
             elif name in {"ae_close_project", "ae_delete_project"}:
-                if ae_active_id == project_id or name == "ae_close_project":
-                    ae_active_id = None
+                if ae_context_id == project_id or name == "ae_close_project":
+                    ae_context_id = None
                 ae_versions.pop(project_id, None)
             elif name == "ae_read_project" and arguments.get("project_id") is None and project_id is None:
-                ae_active_id = None
+                ae_context_id = None
             elif (name in AE_PROJECT_EDITS or name in {"ae_read_project", "ae_open_project", "ae_create_project"}) and (
                 isinstance(project_id, str) and isinstance(path, str) and isinstance(version, int)
             ):
                 ae_versions[project_id] = (version, path)
-                if name != "ae_read_project" or arguments.get("project_id") is None:
-                    ae_active_id = project_id
+                ae_context_id = project_id
         return _result(body)
 
     async def start_app() -> None:
@@ -233,14 +232,20 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
         try:
             if name in AE_PROJECT_EDITS:
                 path = arguments.get("project_path")
-                ae_id = project_id if isinstance(project_id, str) else ae_active_id
+                ae_id = project_id if isinstance(project_id, str) else None
                 if isinstance(path, str):
                     ae_id = next((key for key, (_, cached_path) in ae_versions.items()
                                   if windows_path_key(cached_path) == windows_path_key(path)), None)
-                if ae_id is not None and ae_id in ae_versions:
+                elif ae_id is None:
+                    workspace_response = await backend.get("api/workspace")
+                    if not workspace_response.is_success:
+                        return _result({"code": "workspace_unavailable", "message": "无法读取当前工作间。"}, failed=True)
+                    workspace = workspace_response.json()
+                    ae_id = workspace.get("ae_project_id") if isinstance(workspace, dict) else None
+                    if isinstance(ae_id, str):
+                        arguments = {**arguments, "project_id": ae_id}
+                if ae_id is not None and ae_id == ae_context_id and ae_id in ae_versions:
                     arguments = {**arguments, "expected_version": ae_versions[ae_id][0]}
-                    if path is None:
-                        arguments["project_id"] = ae_id
                 headers["X-Include-Project-Changes"] = "1"
             if issubclass(model, ProjectEditArgs) or (name == _BATCH and batch_needs_initial_version(arguments)):
                 if project_id is None:
@@ -248,7 +253,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                     if not workspace_response.is_success:
                         return _result({"code": "workspace_unavailable", "message": "无法读取当前工作间。"}, failed=True)
                     workspace = workspace_response.json()
-                    project_id = workspace.get("project_id") if isinstance(workspace, dict) else None
+                    project_id = workspace.get("pr_project_id") if isinstance(workspace, dict) else None
                     if not isinstance(project_id, str):
                         return _result({"code": "workspace_project_required", "http_status": 409,
                                         "message": "请先为工作间选择一个 Premiere 工程。"}, failed=True)
@@ -528,7 +533,8 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             "用于分析的压缩视频和图片拼图只供模型查看，工程中使用原始素材。\n"
             "Premiere 工具默认使用当前工作间的工程。调用 premiere_switch_project 切换工程，"
             "可用 premiere_open_project 打开工程，premiere_close_project 保存并关闭工程。"
-            "AE 应用和工程使用 ae_start_app、ae_quit_app、ae_open_project、ae_close_project 管理。工程操作依赖 AE Link，可用 ae_start_app 检查桥接是否就绪。"
+            "当前工作间独立关联一个 PR 工程和一个 AE 工程。AE 工具默认使用关联的 AE 工程。调用 ae_open_project 打开并切换关联，"
+            "用 ae_close_project 保存并关闭工程，用 ae_start_app 或 ae_quit_app 启停应用。实时工程操作依赖 AE Link。"
             "用 ae_list_projects 查已登记的 AE 工程，ae_read_project 传 project_id 可离线查看工程与素材。"
             "在 AE 合成内用 ae_place_element 创建原生文字、形状或导入素材，用 ae_read_layer 查看稳定图层 ID。"
             "用 ae_read_keyframe_properties 或 ae_read_effect_parameters 查实际属性路径，使用 ae_add_keyframes 在 AE 内制作关键帧。"
@@ -540,8 +546,9 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             "填写实际发现位置 source 和自然语言分析 analyze，再通过返回的 element_id 在 PR 或 AE 中引用同一文件素材。"
             "用 premiere_download_media 获取原始素材。用 premiere_analyze_media 生成仅供查看的预览和音频测量，"
             "再把预览交给支持视频的多模态理解工具。"
-            "为 PR 成片先用 premiere_create_script 登记按章节和条目组织的脚本，再按条目时间规划 AE 动效和 PR 剪辑。"
-            "修改计划时先调用 premiere_edit_script_item，再采用返回的条目时间。继续已有视频时，用 full_context 读取工程关联的 script。"
+            "为 PR 成片先用 premiere_create_script 登记脚本。以 AE 工程为制作主体时，用 ae_create_script。脚本工具默认写入工作间中对应的工程。"
+            "按脚本条目时间规划 AE 动效和 PR 剪辑。更新计划时调用对应工程的 premiere_edit_script_item 或 ae_edit_script_item，并采用返回的时间。"
+            "继续已有视频时，用 premiere_read_project 的 full_context 或 ae_read_project 取得工程关联的 script。"
             "如果编辑请求收到新的工程上下文，该编辑尚未执行，请先按返回的变化更新计划。"
             "Premiere 操作按后端收到的顺序执行。可随时用 premiere_get_queue_status 查询待办和正在执行的任务。"
             "批量调用返回任务 ID。用 premiere_get_batch_status 查询处理进度、最终结果和工程上下文。"

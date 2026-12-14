@@ -196,7 +196,7 @@ def _execute_batch(
     _validate_calls(args, models, batch_name)
     needs_version = needs_initial_version([call.model_dump() for call in args.calls], models)
     workspace = get_current_workspace()
-    project_id = workspace.project_id if workspace is not None else None
+    project_id = workspace.pr_project_id if workspace is not None else None
     if args.project_id is not None or needs_version:
         project_id = require_workspace_project_id(args.project_id)
     if needs_version and expected_version is None:

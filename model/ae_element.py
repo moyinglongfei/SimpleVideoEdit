@@ -35,7 +35,7 @@ class TextElementArgs(AfterEffectsAppArgs):
 
 class ShapeElementArgs(AfterEffectsAppArgs):
     kind: Literal["shape"]
-    shape: Literal["rectangle", "ellipse"] = "rectangle"
+    shape: Literal["rectangle", "ellipse", "triangle"] = "rectangle"
     width: Size = 300
     height: Size = 200
     fill_color: RGB = [1.0, 1.0, 1.0]
@@ -43,7 +43,7 @@ class ShapeElementArgs(AfterEffectsAppArgs):
 
     @model_validator(mode="after")
     def check_shape(self) -> "ShapeElementArgs":
-        if self.shape == "ellipse" and self.roundness:
+        if self.shape != "rectangle" and self.roundness:
             raise ValueError("roundness 仅用于矩形。")
         return self
 

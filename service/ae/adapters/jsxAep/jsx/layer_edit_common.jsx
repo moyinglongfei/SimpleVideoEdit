@@ -97,9 +97,6 @@ function transformWrites(layer, edits) {
 }
 
 function saveLayerResult(project, comp, result) {
-    saveAep(project, project.file);
     result.comp_id = comp.id;
-    result.saved = true;
-    result.snapshot = projectState(project);
-    return result;
+    return autoSaveAep(project, result);
 }

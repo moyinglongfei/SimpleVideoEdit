@@ -46,10 +46,19 @@ return projectOperation(function () {
         } else if (element.kind === "shape") {
             layer = comp.layers.addShape();
             var vectors = layer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");
-            var rectangle = element.shape === "rectangle";
-            var shape = vectors.addProperty(rectangle ? "ADBE Vector Shape - Rect" : "ADBE Vector Shape - Ellipse");
-            shape.property(rectangle ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size").setValue([element.width, element.height]);
-            if (rectangle) shape.property("ADBE Vector Rect Roundness").setValue(element.roundness);
+            if (element.shape === "triangle") {
+                var path = new Shape(), halfWidth = element.width / 2, halfHeight = element.height / 2;
+                path.vertices = [[0, -halfHeight], [halfWidth, halfHeight], [-halfWidth, halfHeight]];
+                path.inTangents = [[0, 0], [0, 0], [0, 0]];
+                path.outTangents = [[0, 0], [0, 0], [0, 0]];
+                path.closed = true;
+                vectors.addProperty("ADBE Vector Shape - Group").property("ADBE Vector Shape").setValue(path);
+            } else {
+                var rectangle = element.shape === "rectangle";
+                var shape = vectors.addProperty(rectangle ? "ADBE Vector Shape - Rect" : "ADBE Vector Shape - Ellipse");
+                shape.property(rectangle ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size").setValue([element.width, element.height]);
+                if (rectangle) shape.property("ADBE Vector Rect Roundness").setValue(element.roundness);
+            }
             vectors.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue(element.fill_color.concat([1]));
         } else if (element.kind === "null") {
             layer = comp.layers.addNull();

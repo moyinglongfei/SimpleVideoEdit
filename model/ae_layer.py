@@ -56,12 +56,12 @@ class MoveLayerArgs(CopyLayerArgs):
 
 class ReadLayerArgs(SwitchCompositionArgs):
     layer_id: CompId | None = Field(default=None, description="省略时按面板顺序返回合成的所有图层。")
-    cached: bool = Field(default=False, description="为 true 时提供 project_id，从 SQLite 读取上次同步的数据。")
+    cached: bool = Field(default=False, description="为 true 时从 SQLite 读取工作间 AE 工程上次同步的数据。")
 
     @model_validator(mode="after")
     def check_cache_target(self) -> "ReadLayerArgs":
-        if self.cached and self.project_id is None:
-            raise ValueError("读取缓存时需要提供 project_id。")
+        if self.cached and self.project_path is not None:
+            raise ValueError("读取缓存时请使用当前工作间工程或传入 project_id。")
         return self
 
 

@@ -74,7 +74,7 @@ def analyze_media(args: AnalyzeMediaArgs) -> dict:
         return analyze_video(path, args, info)
     if kind == "audio":
         workspace = get_current_workspace()
-        if workspace is not None and workspace.project_id is not None:
+        if workspace is not None and workspace.pr_project_id is not None:
             data = analyze_audio(AnalyzeAudioArgs(project_id=args.project_id, media_path=str(path), force=args.force))
         else:
             description, analysis = _read_audio_analysis(path)

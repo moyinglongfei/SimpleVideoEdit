@@ -19,6 +19,8 @@ def _composition_result(result: dict, path: Path | None, *, action: str | None =
     if not isinstance(snapshot, dict) or not isinstance(comp, dict) or comp.get("comp_id") is None:
         raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的合成状态。")
     actual = _confirm_project(snapshot, path)
+    if action is not None and (actual is None or type(result.get("saved")) is not bool):
+        raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的工程保存状态。")
     if actual is not None:
         stored = _save_snapshot(snapshot, actual, action=action)
         result.update(project_id=stored["project_id"], edit_version=stored["edit_version"])
@@ -34,8 +36,6 @@ def create_composition(args: CreateCompositionArgs) -> dict:
     if rate is not None:
         values["frame_rate"] = rate[0] / rate[1]
     result = _call("create_composition", {**values, "project_path": str(path) if path else None}, timeout=30)
-    if result.get("saved") is not True:
-        raise _error("ae_project_save_failed")
     return _composition_result(result, path, action="ae_create_composition")
 
 

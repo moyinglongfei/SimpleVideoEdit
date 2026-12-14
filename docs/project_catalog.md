@@ -8,6 +8,7 @@
 | `created_at` | `TEXT` | 文件创建时间，无法读取时为 `NULL`。 |
 | `edited_at` | `TEXT` | 最近一次成功的工具编辑时间。首次登记已有工程时可取文件修改时间。 |
 | `saved_at` | `TEXT` | 最近一次确认保存的时间。首次登记已有工程时可取文件修改时间。 |
+| `script_id` | `TEXT` | 当前脚本 ID，外键关联 `scripts.script_id`。未设置时为 `NULL`。 |
 | `edit_version` | `INTEGER NOT NULL` | 当前工程编辑版本。 |
 | `snapshot_json` | `TEXT` | 后端内部使用的最近一次 Premiere 快照，用于识别手动改动。 |
 
@@ -20,10 +21,47 @@
 | `path_key` | `TEXT NOT NULL UNIQUE` | 用于按路径识别原工程的键。另存到新路径时分配新的 ID。 |
 | `created_at`、`edited_at` | `TEXT NOT NULL` | 工程创建时间与最近一次检测到工程变化的时间。 |
 | `saved_at` | `TEXT` | 工程文件最后修改时间。 |
+| `script_id` | `TEXT` | 当前脚本 ID，外键关联 `scripts.script_id`。未设置时为 `NULL`。 |
 | `edit_version` | `INTEGER NOT NULL DEFAULT 0` | 后端维护的 AE 工程编辑版本。 |
 | `snapshot_json` | `TEXT NOT NULL` | AE 工程状态、合成及其有序图层明细、项目面板文件夹及素材路径与位置。 |
 
 AE 项目面板的文件夹结构见[工程文件夹表](asset_catalog.md#ae-工程文件夹表-project_folder)，文件素材位置记录在[素材元素表](#素材元素表-project_elements)的 `ae_projects` 字段中。
+
+# 脚本表 `scripts`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `script_id` | `TEXT PRIMARY KEY NOT NULL` | 脚本 ID。 |
+| `project_id` | `TEXT NOT NULL` | 所属工程 ID，由 `project_type` 决定在哪张工程表查找。 |
+| `project_type` | `TEXT NOT NULL` | `pr` 对应 `pr_project`，`ae` 对应 `ae_project`。 |
+| `name` | `TEXT NOT NULL` | 脚本名称。 |
+
+SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并在删除工程时清理所属脚本。每个工程可以登记多份脚本，新建后设为当前脚本。创建和编辑工具默认采用当前工作间对应的工程。
+
+# 章节表 `chapters`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `chapter_id` | `TEXT PRIMARY KEY NOT NULL` | 章节 ID。 |
+| `script_id` | `TEXT NOT NULL` | 所属脚本，外键关联 `scripts.script_id`，随脚本删除。 |
+| `name` | `TEXT NOT NULL` | 章节名称。 |
+| `position` | `INTEGER NOT NULL` | 章节在脚本中的顺序，从 1 开始，在同一脚本内唯一。 |
+
+# 脚本条目表 `script_items`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `script_item_id` | `TEXT PRIMARY KEY NOT NULL` | 脚本条目 ID。 |
+| `chapter_id` | `TEXT NOT NULL` | 所属章节，外键关联 `chapters.chapter_id`，随章节删除。 |
+| `position` | `INTEGER NOT NULL` | 条目在章节中的顺序，从 1 开始，在同一章内唯一。 |
+| `text` | `TEXT NOT NULL` | 台词、画面文字或制作说明。 |
+| `type` | `TEXT NOT NULL` | 自定义条目类型，例如快速字幕、间隔、展示图片。 |
+| `start_seconds`、`end_seconds` | `REAL NOT NULL` | 条目在整份脚本中的起止秒数。 |
+| `start_ticks`、`end_ticks` | `TEXT NOT NULL` | 起止 ticks 的十进制文本，与 PR 片段采用相同单位。 |
+| `audio_element_ids_json` | `TEXT NOT NULL` | 引用的工程音频素材 ID 数组。 |
+| `other_element_ids_json` | `TEXT NOT NULL` | 引用的其他工程素材 ID 数组。 |
+
+时间从零开始跨章节累加。修改时长时，更新该条及所有后续条目的时间。素材 ID 对应 `project_elements.element_id`，关联工程须与脚本所属工程一致。
 
 # AE 工程版本表 `ae_project_revisions`
 

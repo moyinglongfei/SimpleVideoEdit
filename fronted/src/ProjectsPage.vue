@@ -96,6 +96,7 @@ const binPaths = computed(() => new Map(bins.value.map((bin) => [bin.bin_id, bin
 const binPath = (id) => id == null ? '项目根目录' : (binPaths.value.get(id) ?? id)
 const materialPaths = computed(() => new Map((data.value?.elements ?? []).map((element) => [element.element_id, element.path])))
 const materialName = (id) => materialPaths.value.get(id)?.split(/[\\/]/).at(-1) || id
+const activeScriptId = computed(() => isAE.value ? data.value?.script_id : data.value?.project?.script_id)
 const range = (start, end) => start == null || end == null ? '—' : `${number(start)}–${number(end)} 秒`
 const ticksPerSecond = 254016000000
 const tickRange = (start, end) => start != null && end != null && Number(start) >= 0 && Number(end) > Number(start)
@@ -125,9 +126,7 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
     </ul>
   </template>
 
-  <AfterEffectsDetails v-else-if="data && projectId && isAE" :project="data" />
-
-  <template v-else-if="data && projectId">
+  <template v-else-if="data && projectId && !isAE">
     <section class="panel" aria-labelledby="project-info">
       <h2 id="project-info">工程信息</h2>
       <dl>
@@ -139,13 +138,15 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
         <div><dt>最近保存</dt><dd>{{ date(data.project.saved_at) }}</dd></div>
       </dl>
     </section>
+  </template>
 
+  <template v-if="data && projectId">
     <section class="panel" aria-labelledby="scripts-heading">
       <h2 id="scripts-heading">脚本</h2>
       <p v-if="!data.scripts?.length">暂无已登记的脚本。</p>
       <details v-for="script in data.scripts" :key="script.script_id" class="element"
-        :open="script.script_id === data.project.script_id">
-        <summary><strong>{{ script.name }}</strong><span v-if="script.script_id === data.project.script_id">当前脚本</span></summary>
+        :open="script.script_id === activeScriptId">
+        <summary><strong>{{ script.name }}</strong><span v-if="script.script_id === activeScriptId">当前脚本</span></summary>
         <section v-for="chapter in script.chapters" :key="chapter.chapter_id" class="script-chapter">
           <h3>{{ chapter.name }}</h3>
           <div class="table-scroll">
@@ -181,7 +182,11 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
         </section>
       </details>
     </section>
+  </template>
 
+  <AfterEffectsDetails v-if="data && projectId && isAE" :project="data" />
+
+  <template v-else-if="data && projectId">
     <section class="panel" aria-labelledby="assets-heading">
       <h2 id="assets-heading">工程素材（{{ data.elements.length }}）</h2>
       <p v-if="!data.elements.length">暂无已记录的素材。</p>

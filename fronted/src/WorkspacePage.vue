@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import OperationTable from './OperationTable.vue'
-import { date, projectUrl } from './catalogFormat.js'
+import { aeProjectUrl, date, projectUrl } from './catalogFormat.js'
 
 const workspaces = ref(null)
-const projects = ref([])
+const prProjects = ref([])
+const aeProjects = ref([])
 const workspaceId = ref(null)
-const projectId = ref('')
+const prProjectId = ref('')
+const aeProjectId = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const connectionError = ref(false)
@@ -43,7 +45,8 @@ let workspaceGeneration = 0
 let youtubeGeneration = 0
 
 const workspace = computed(() => workspaces.value?.find((row) => row.is_current))
-const activeProject = computed(() => projects.value.find((project) => project.project_id === workspace.value?.project_id))
+const activePR = computed(() => prProjects.value.find((project) => project.project_id === workspace.value?.pr_project_id))
+const activeAE = computed(() => aeProjects.value.find((project) => project.project_id === workspace.value?.ae_project_id))
 const youtubeSession = computed(() => youtubeLogin.value?.session)
 const youtubeActive = computed(() => ['opening', 'awaiting_confirmation', 'saving', 'retrying_download', 'cancelling']
   .includes(youtubeSession.value?.status))
@@ -66,18 +69,26 @@ async function readJson(path, options = {}) {
 async function refreshWorkspace() {
   const generation = workspaceGeneration
   const loginGeneration = youtubeGeneration
-  const [current, catalog, history, logins, youtube] = await Promise.allSettled([
-    readJson('/api/workspaces'), readJson('/api/projects'), readJson(`/api/operations?limit=${pageSize}`),
+  const [current, prCatalog, aeCatalog, history, logins, youtube] = await Promise.allSettled([
+    readJson('/api/workspaces'), readJson('/api/projects'), readJson('/api/ae/projects'), readJson(`/api/operations?limit=${pageSize}`),
     readJson('/api/download-login'), readJson('/api/youtube-login'),
   ])
   if (controller.signal.aborted) return
   connectionError.value = current.status === 'rejected'
   historyError.value = history.status === 'rejected'
   if (current.status === 'fulfilled' && generation === workspaceGeneration) {
+    const previous = workspaces.value?.find((row) => row.workspace_id === workspaceId.value)
     workspaces.value = current.value
-    if (workspaceId.value === null) chooseWorkspace(workspace.value?.workspace_id ?? '')
+    if (workspaceId.value === null) {
+      chooseWorkspace(workspace.value?.workspace_id ?? '')
+    } else if (previous) {
+      const updated = current.value.find((row) => row.workspace_id === workspaceId.value)
+      if (prProjectId.value === (previous.pr_project_id ?? '')) prProjectId.value = updated?.pr_project_id ?? ''
+      if (aeProjectId.value === (previous.ae_project_id ?? '')) aeProjectId.value = updated?.ae_project_id ?? ''
+    }
   }
-  if (catalog.status === 'fulfilled') projects.value = catalog.value
+  if (prCatalog.status === 'fulfilled') prProjects.value = prCatalog.value
+  if (aeCatalog.status === 'fulfilled') aeProjects.value = aeCatalog.value
   if (logins.status === 'fulfilled') downloadLogins.value = logins.value
   if (youtube.status === 'fulfilled' && loginGeneration === youtubeGeneration && !youtubeBusy.value) {
     youtubeLogin.value = youtube.value
@@ -145,7 +156,9 @@ async function handleDownloadLogin(request, form = null) {
 
 function chooseWorkspace(id) {
   workspaceId.value = id
-  projectId.value = workspaces.value?.find((row) => row.workspace_id === id)?.project_id ?? ''
+  const selected = workspaces.value?.find((row) => row.workspace_id === id)
+  prProjectId.value = selected?.pr_project_id ?? ''
+  aeProjectId.value = selected?.ae_project_id ?? ''
   saveError.value = ''
 }
 
@@ -156,10 +169,14 @@ async function applyWorkspace() {
   workspaceGeneration++
   try {
     const id = workspaceId.value
+    const selected = workspaces.value?.find((row) => row.workspace_id === id)
+    const changes = {}
+    if (prProjectId.value !== (selected?.pr_project_id ?? '')) changes.pr_project_id = prProjectId.value || null
+    if (aeProjectId.value !== (selected?.ae_project_id ?? '')) changes.ae_project_id = aeProjectId.value || null
     const updated = await readJson(id ? `/api/workspaces/${encodeURIComponent(id)}` : '/api/workspaces', {
       method: id ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_id: projectId.value || null }),
+      body: JSON.stringify(changes),
     })
     workspaceGeneration++
     workspaces.value = [updated, ...(workspaces.value ?? []).filter((row) => row.workspace_id !== updated.workspace_id)
@@ -205,8 +222,11 @@ onUnmounted(() => {
     <template v-else>
       <div v-if="workspace" class="current">
         <p>当前工作间 <code>{{ workspace.workspace_id }}</code></p>
-        <p>关联工程 <a v-if="activeProject" :href="projectUrl(activeProject.project_id)">{{ activeProject.name }}</a>
-          <code v-else>{{ workspace.project_id ?? '暂未关联' }}</code>
+        <p>PR 工程 <a v-if="activePR" :href="projectUrl(activePR.project_id)">{{ activePR.name }}</a>
+          <code v-else>{{ workspace.pr_project_id ?? '暂未关联' }}</code>
+        </p>
+        <p>AE 工程 <a v-if="activeAE" :href="aeProjectUrl(activeAE.project_id)">{{ activeAE.project_name }}</a>
+          <code v-else>{{ workspace.ae_project_id ?? '暂未关联' }}</code>
         </p>
         <small>创建于 {{ date(workspace.created_at) }} · 更新于 {{ date(workspace.updated_at) }}</small>
       </div>
@@ -220,14 +240,25 @@ onUnmounted(() => {
             </option>
           </select>
         </label>
-        <label>工程
-          <select v-model="projectId" :disabled="saving">
+        <label>PR 工程
+          <select v-model="prProjectId" :disabled="saving">
             <option value="">暂不关联</option>
-            <option v-if="projectId && !projects.some((project) => project.project_id === projectId)" :value="projectId">
-              {{ projectId }}
+            <option v-if="prProjectId && !prProjects.some((project) => project.project_id === prProjectId)" :value="prProjectId">
+              {{ prProjectId }}
             </option>
-            <option v-for="project in projects" :key="project.project_id" :value="project.project_id">
+            <option v-for="project in prProjects" :key="project.project_id" :value="project.project_id">
               {{ project.name }}
+            </option>
+          </select>
+        </label>
+        <label>AE 工程
+          <select v-model="aeProjectId" :disabled="saving">
+            <option value="">暂不关联</option>
+            <option v-if="aeProjectId && !aeProjects.some((project) => project.project_id === aeProjectId)" :value="aeProjectId">
+              {{ aeProjectId }}
+            </option>
+            <option v-for="project in aeProjects" :key="project.project_id" :value="project.project_id">
+              {{ project.project_name }}
             </option>
           </select>
         </label>

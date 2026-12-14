@@ -1,28 +1,32 @@
 import sqlite3
 from uuid import uuid4
 
-from exceptions import PremiereError, WorkspaceProjectNotFound
+from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
+from model.workspace import ProjectType, WorkspaceProject
 
 from ..connection import read_connection, write_connection
 from ..models import Workspace, utc_timestamp
 
 
 def _record(row: sqlite3.Row) -> Workspace:
-    return Workspace(row["workspace_id"], row["project_id"], row["created_at"], row["updated_at"], bool(row["is_current"]))
+    return Workspace(row["workspace_id"], row["pr_project_id"], row["ae_project_id"], row["created_at"],
+                     row["updated_at"], bool(row["is_current"]))
 
 
-def _check_project(connection: sqlite3.Connection, project_id: str | None) -> None:
+def _check_project(connection: sqlite3.Connection, project_id: str | None, project_type: ProjectType) -> None:
     if project_id is None:
         return
-    project = connection.execute("SELECT 1 FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
+    project = connection.execute(f"SELECT 1 FROM {project_type}_project WHERE project_id=?", (project_id,)).fetchone()
     if project is None:
-        raise WorkspaceProjectNotFound("找不到该工程。")
+        host = "Premiere" if project_type == "pr" else "After Effects"
+        raise WorkspaceProjectNotFound(f"找不到该 {host} 工程。")
 
 
-def require_current_project(connection: sqlite3.Connection, project_id: str) -> None:
-    row = connection.execute("SELECT project_id FROM workspaces WHERE is_current=1").fetchone()
-    if row is None or row["project_id"] != project_id:
-        raise PremiereError("workspace_project_mismatch", 409, "工作间关联的工程已变化，请重新提交。")
+def require_current_project(connection: sqlite3.Connection, project_id: str, *, project_type: ProjectType = "pr") -> None:
+    row = connection.execute(f"SELECT {project_type}_project_id FROM workspaces WHERE is_current=1").fetchone()
+    if row is None or row[0] != project_id:
+        error = PremiereError if project_type == "pr" else AfterEffectsError
+        raise error("workspace_project_mismatch", 409, "工作间关联的工程已变化，请重新提交。")
 
 
 def get_active_workspace() -> Workspace | None:
@@ -40,31 +44,36 @@ def list_workspaces() -> list[Workspace]:
         )]
 
 
-def create_workspace(project_id: str | None) -> Workspace:
+def create_workspace(pr_project_id: str | None = None, ae_project_id: str | None = None) -> Workspace:
     """新建工作间并切换为当前工作间。"""
     with write_connection() as connection:
-        _check_project(connection, project_id)
+        _check_project(connection, pr_project_id, "pr")
+        _check_project(connection, ae_project_id, "ae")
         now = utc_timestamp()
         workspace_id = str(uuid4())
         connection.execute("UPDATE workspaces SET is_current=0 WHERE is_current=1")
         connection.execute(
-            "INSERT INTO workspaces (workspace_id, project_id, created_at, updated_at, is_current) VALUES (?, ?, ?, ?, 1)",
-            (workspace_id, project_id, now, now),
+            "INSERT INTO workspaces (workspace_id, pr_project_id, ae_project_id, created_at, updated_at, is_current) VALUES (?, ?, ?, ?, ?, 1)",
+            (workspace_id, pr_project_id, ae_project_id, now, now),
         )
-        return Workspace(workspace_id, project_id, now, now, True)
+        return Workspace(workspace_id, pr_project_id, ae_project_id, now, now, True)
 
 
-def update_workspace_project(workspace_id: str, project_id: str | None) -> Workspace | None:
+def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> Workspace | None:
     """更新工程关联并切换到这个工作间。"""
     with write_connection() as connection:
-        row = connection.execute("SELECT created_at FROM workspaces WHERE workspace_id=?", (workspace_id,)).fetchone()
+        row = connection.execute("SELECT * FROM workspaces WHERE workspace_id=?", (workspace_id,)).fetchone()
         if row is None:
             return None
-        _check_project(connection, project_id)
+        changes = projects.model_dump(exclude_unset=True)
+        pr_project_id = changes.get("pr_project_id", row["pr_project_id"])
+        ae_project_id = changes.get("ae_project_id", row["ae_project_id"])
+        _check_project(connection, pr_project_id, "pr")
+        _check_project(connection, ae_project_id, "ae")
         now = utc_timestamp()
         connection.execute("UPDATE workspaces SET is_current=0 WHERE is_current=1")
         connection.execute(
-            "UPDATE workspaces SET project_id=?, updated_at=?, is_current=1 WHERE workspace_id=?",
-            (project_id, now, workspace_id),
+            "UPDATE workspaces SET pr_project_id=?, ae_project_id=?, updated_at=?, is_current=1 WHERE workspace_id=?",
+            (pr_project_id, ae_project_id, now, workspace_id),
         )
-        return Workspace(workspace_id, project_id, row["created_at"], now, True)
+        return Workspace(workspace_id, pr_project_id, ae_project_id, row["created_at"], now, True)

@@ -25,6 +25,7 @@ CREATE_AE_PROJECT = """
         edited_at TEXT NOT NULL,
         saved_at TEXT,
         snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json)),
+        script_id TEXT REFERENCES scripts(script_id) ON DELETE SET NULL,
         edit_version INTEGER NOT NULL DEFAULT 0
     )
 """
@@ -165,10 +166,35 @@ CREATE_CLIPS = """
 CREATE_SCRIPTS = """
     CREATE TABLE IF NOT EXISTS scripts (
         script_id TEXT PRIMARY KEY NOT NULL,
-        project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL,
+        project_type TEXT NOT NULL CHECK (project_type IN ('pr', 'ae')),
         name TEXT NOT NULL
     )
 """
+SCRIPT_OWNER_TRIGGERS = (
+    *(
+        f"""
+        CREATE TRIGGER IF NOT EXISTS scripts_validate_{name}
+        BEFORE {operation} ON scripts
+        WHEN (NEW.project_type = 'pr' AND NOT EXISTS (SELECT 1 FROM pr_project WHERE project_id = NEW.project_id))
+          OR (NEW.project_type = 'ae' AND NOT EXISTS (SELECT 1 FROM ae_project WHERE project_id = NEW.project_id))
+        BEGIN
+            SELECT RAISE(ABORT, 'Script project does not exist');
+        END
+        """
+        for name, operation in (("insert", "INSERT"), ("update", "UPDATE OF project_id, project_type"))
+    ),
+    *(
+        f"""
+        CREATE TRIGGER IF NOT EXISTS {host}_project_delete_scripts
+        AFTER DELETE ON {host}_project
+        BEGIN
+            DELETE FROM scripts WHERE project_type = '{host}' AND project_id = OLD.project_id;
+        END
+        """
+        for host in ("pr", "ae")
+    ),
+)
 CREATE_CHAPTERS = """
     CREATE TABLE IF NOT EXISTS chapters (
         chapter_id TEXT PRIMARY KEY NOT NULL,
@@ -220,7 +246,8 @@ CREATE_PROJECT_BINS = """
 CREATE_WORKSPACES = """
     CREATE TABLE IF NOT EXISTS workspaces (
         workspace_id TEXT PRIMARY KEY NOT NULL,
-        project_id TEXT REFERENCES pr_project(project_id) ON DELETE SET NULL,
+        pr_project_id TEXT REFERENCES pr_project(project_id) ON DELETE SET NULL,
+        ae_project_id TEXT REFERENCES ae_project(project_id) ON DELETE SET NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
@@ -269,7 +296,8 @@ def utc_timestamp() -> str:
 @dataclass(frozen=True, slots=True)
 class Workspace:
     workspace_id: str
-    project_id: str | None
+    pr_project_id: str | None
+    ae_project_id: str | None
     created_at: str
     updated_at: str
     is_current: bool

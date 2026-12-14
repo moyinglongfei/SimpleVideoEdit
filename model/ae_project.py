@@ -11,7 +11,7 @@ class AfterEffectsAppArgs(BaseModel):
 
 
 class ReadProjectArgs(AfterEffectsAppArgs):
-    project_id: AepPath | None = Field(default=None, description="已登记的 AE 工程 ID。")
+    project_id: AepPath | None = Field(default=None, description="已登记的 AE 工程 ID。默认使用当前工作间的 AE 工程。")
     project_path: AepPath | None = Field(default=None, description="可选。核对当前打开的 .aep 工程绝对路径。")
 
     @model_validator(mode="after")
@@ -24,6 +24,7 @@ class ReadProjectArgs(AfterEffectsAppArgs):
 class CreateProjectArgs(AfterEffectsAppArgs):
     project_name: AepPath | None = Field(default=None, description="工程名。默认创建 projects/工程名/工程名.aep。")
     project_path: AepPath | None = Field(default=None, description="可选的 .aep 绝对路径，位于 projects 或其直接子目录。")
+    switch_workspace: bool = Field(default=False, description="保存并登记后，将当前工作间的 AE 工程切换到新工程。")
 
     @model_validator(mode="after")
     def choose_destination(self) -> "CreateProjectArgs":
@@ -34,12 +35,6 @@ class CreateProjectArgs(AfterEffectsAppArgs):
 
 class ProjectFileArgs(ReadProjectArgs):
     project_path: AepPath | None = Field(default=None, description="目标 .aep 工程的绝对路径。")
-
-    @model_validator(mode="after")
-    def require_target(self) -> "ProjectFileArgs":
-        if self.project_id is None and self.project_path is None:
-            raise ValueError("请提供 project_id 或 project_path 中的一项。")
-        return self
 
 
 class SwitchCompositionArgs(ReadProjectArgs):

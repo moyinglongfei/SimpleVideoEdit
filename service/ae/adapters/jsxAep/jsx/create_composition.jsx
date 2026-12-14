@@ -18,6 +18,5 @@ return projectOperation(function () {
         try { comp.remove(); } catch (rollbackError) { failProject("ae_composition_rollback_failed"); }
         throw error;
     }
-    saveAep(project, project.file);
-    return {composition: compositionState(comp), snapshot: projectState(project), saved: true};
+    return autoSaveAep(project, {composition: compositionState(comp)});
 });

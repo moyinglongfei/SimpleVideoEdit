@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from core.operations import operation_queue
-from core.workspace import create_workspace, get_current_workspace, update_workspace_project
+from core.workspace import create_workspace, get_current_workspace, update_workspace_projects
 from database.connection import DatabaseError
 from database.models import Workspace
 from database.repositories.workspaces import list_workspaces
@@ -31,7 +31,7 @@ def workspaces() -> list[Workspace]:
 async def open_workspace(request: CreateWorkspace) -> Workspace:
     try:
         return await operation_queue.submit(
-            "create_workspace", lambda: create_workspace(request.project_id), source="workspace",
+            "create_workspace", lambda: create_workspace(request.pr_project_id, request.ae_project_id), source="workspace",
         ).wait()
     except PremiereError as error:
         raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from error
@@ -45,7 +45,7 @@ async def open_workspace(request: CreateWorkspace) -> Workspace:
 async def bind_workspace_project(workspace_id: UUID, request: WorkspaceProject) -> Workspace:
     try:
         workspace = await operation_queue.submit(
-            "bind_workspace_project", lambda: update_workspace_project(str(workspace_id), request.project_id),
+            "bind_workspace_project", lambda: update_workspace_projects(str(workspace_id), request),
             source="workspace",
         ).wait()
     except PremiereError as error:

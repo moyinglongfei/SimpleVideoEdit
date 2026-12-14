@@ -26,12 +26,29 @@ function currentProject(expectedPath) {
 }
 
 function saveAep(project, target) {
-    if (target && !sameProjectFile(project.file, target)) project.save(target);
-    else project.save();
+    try {
+        if (target && !sameProjectFile(project.file, target)) project.save(target);
+        else project.save();
+    } catch (error) {
+        failProject("ae_project_save_failed");
+    }
     var actual = project.file;
     if (!actual || !actual.exists || (target && !sameProjectFile(actual, target)) || project.dirty === true) {
         failProject("ae_project_save_failed");
     }
+}
+
+function autoSaveAep(project, result) {
+    try {
+        saveAep(project, project.file);
+        result.saved = true;
+    } catch (error) {
+        result.saved = false;
+        result.save_error = {code: "ae_project_save_failed",
+            message: "AE 未能保存已完成的编辑。可用 ae_save_project 重试保存。"};
+    }
+    result.snapshot = projectState(project);
+    return result;
 }
 
 function prepareProjectSwitch() {

@@ -43,6 +43,10 @@ class CreateScriptArgs(ScriptDraft, ProjectArgs):
     pass
 
 
+class AECreateScriptArgs(CreateScriptArgs):
+    project_id: RequiredText | None = Field(default=None, description="默认使用当前工作间的 AE 工程。传入时核对工程 ID。")
+
+
 class EditScriptItemArgs(ProjectArgs):
     script_item_id: str = Field(pattern=r"\S", description="建脚本或读取工程返回的脚本条目 ID。")
     text: str | None = Field(default=None, pattern=r"\S", description="新的文字或制作说明。")
@@ -57,3 +61,7 @@ class EditScriptItemArgs(ProjectArgs):
         if all(value is None for value in (self.text, self.audio_element_ids, self.other_element_ids, self.duration_seconds)):
             raise ValueError("请至少提供一项要修改的内容、素材或持续秒数。")
         return self
+
+
+class AEEditScriptItemArgs(EditScriptItemArgs):
+    project_id: RequiredText | None = Field(default=None, description="默认使用当前工作间的 AE 工程。传入时核对工程 ID。")

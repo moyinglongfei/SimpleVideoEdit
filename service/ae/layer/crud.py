@@ -34,8 +34,8 @@ def _run_layer_operation(
             or (mutating and type(result.get("layer_id")) is not int)):
         raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的图层状态。")
     actual = _confirm_project(snapshot, path)
-    if mutating and (actual is None or result.get("saved") is not True):
-        raise _error("ae_project_save_failed")
+    if mutating and (actual is None or type(result.get("saved")) is not bool):
+        raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的工程保存状态。")
     if actual is not None:
         action = None
         if mutating:

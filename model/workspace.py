@@ -1,24 +1,27 @@
 """工作间请求模型。"""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 
 ProjectId = Annotated[str, StringConstraints(pattern=r"\S")]
+ProjectType = Literal["pr", "ae"]
 
 
 class WorkspaceProject(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    project_id: ProjectId | None
+    pr_project_id: ProjectId | None = None
+    ae_project_id: ProjectId | None = None
 
 
 class CreateWorkspace(WorkspaceProject):
-    project_id: ProjectId | None = None
+    pass
 
 __all__ = [
     "CreateWorkspace",
     "ProjectId",
+    "ProjectType",
     "WorkspaceProject",
 ]

@@ -3,13 +3,18 @@ import sqlite3
 from uuid import uuid4
 
 from exceptions import PremiereError
+from model.workspace import ProjectType
 from utils.time import TICKS_PER_SECOND
 
 from ..connection import read_connection, write_connection
 from .workspaces import require_current_project
 
 
-def _validate_elements(connection: sqlite3.Connection, project_id: str, items: list[tuple[int, dict]]) -> None:
+_ASSET_COLUMNS = {"pr": "pr_project_bins_json", "ae": "ae_projects"}
+
+
+def _validate_elements(connection: sqlite3.Connection, project_id: str, items: list[tuple[int, dict]],
+                       project_type: ProjectType) -> None:
     fields = (("audio_element_ids", True), ("other_element_ids", False))
     ids = set()
     for _, item in items:
@@ -17,10 +22,10 @@ def _validate_elements(connection: sqlite3.Connection, project_id: str, items: l
         ids.update(item.get("other_element_ids", ()))
     if not ids:
         return
-    kinds = dict(connection.execute("""
+    kinds = dict(connection.execute(f"""
         SELECT e.element_id, e.kind FROM json_each(?) AS requested
         JOIN project_elements AS e ON e.element_id=requested.value
-        WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p WHERE p.key=?)
+        WHERE EXISTS (SELECT 1 FROM json_each(e.{_ASSET_COLUMNS[project_type]}) AS p WHERE p.key=?)
     """, (json.dumps(sorted(ids)), project_id)))
 
     for chapter_position, item in items:
@@ -36,9 +41,10 @@ def _validate_elements(connection: sqlite3.Connection, project_id: str, items: l
                     raise PremiereError("chapter_element_type_mismatch", 422, "素材类型与条目引用分组不一致。", details=details)
 
 
-def _write_chapters(connection: sqlite3.Connection, project_id: str, script_id: str, chapters: list[dict]) -> None:
+def _write_chapters(connection: sqlite3.Connection, project_id: str, script_id: str, chapters: list[dict],
+                    project_type: ProjectType) -> None:
     items = [(chapter["position"], item) for chapter in chapters for item in chapter["items"]]
-    _validate_elements(connection, project_id, items)
+    _validate_elements(connection, project_id, items, project_type)
     for chapter in chapters:
         chapter_id = uuid4().hex
         connection.execute(
@@ -58,13 +64,15 @@ def _write_chapters(connection: sqlite3.Connection, project_id: str, script_id: 
         ))
 
 
-def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str | None = None) -> list[dict]:
+def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str | None = None, *,
+                 project_type: ProjectType = "pr") -> list[dict]:
     """按工程读取脚本树，附带有序的章节和条目 ID。"""
-    scope = (project_id, script_id, script_id)
+    scope = (project_id, project_type, script_id, script_id)
     scripts = {
         row["script_id"]: {**dict(row), "chapter_ids": [], "chapters": []}
         for row in connection.execute("""
-            SELECT * FROM scripts WHERE project_id=? AND (? IS NULL OR script_id=?) ORDER BY rowid DESC
+            SELECT * FROM scripts
+            WHERE project_id=? AND project_type=? AND (? IS NULL OR script_id=?) ORDER BY rowid DESC
         """, scope)
     }
     if not scripts:
@@ -73,7 +81,7 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     chapters = {}
     for row in connection.execute("""
         SELECT c.* FROM chapters AS c JOIN scripts AS s USING (script_id)
-        WHERE s.project_id=? AND (? IS NULL OR s.script_id=?) ORDER BY c.position
+        WHERE s.project_id=? AND s.project_type=? AND (? IS NULL OR s.script_id=?) ORDER BY c.position
     """, scope):
         chapter_id = row["chapter_id"]
         script = scripts[row["script_id"]]
@@ -85,7 +93,7 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     for row in connection.execute("""
         SELECT i.* FROM script_items AS i JOIN chapters AS c USING (chapter_id)
         JOIN scripts AS s USING (script_id)
-        WHERE s.project_id=? AND (? IS NULL OR s.script_id=?) ORDER BY i.position
+        WHERE s.project_id=? AND s.project_type=? AND (? IS NULL OR s.script_id=?) ORDER BY i.position
     """, scope):
         item = dict(row)
         for field in ("audio_element_ids", "other_element_ids"):
@@ -96,24 +104,25 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     return list(scripts.values())
 
 
-def insert_script(project_id: str, name: str, chapters: list[dict]) -> dict:
+def insert_script(project_id: str, name: str, chapters: list[dict], *, project_type: ProjectType = "pr") -> dict:
     script_id = uuid4().hex
     with write_connection() as connection:
-        require_current_project(connection, project_id)
-        connection.execute("INSERT INTO scripts (project_id, script_id, name) VALUES (?, ?, ?)", (project_id, script_id, name))
-        _write_chapters(connection, project_id, script_id, chapters)
-        connection.execute("UPDATE pr_project SET script_id=? WHERE project_id=?", (script_id, project_id))
-        return read_scripts(connection, project_id, script_id)[0]
+        require_current_project(connection, project_id, project_type=project_type)
+        connection.execute("INSERT INTO scripts (project_id, project_type, script_id, name) VALUES (?, ?, ?, ?)",
+                           (project_id, project_type, script_id, name))
+        _write_chapters(connection, project_id, script_id, chapters, project_type)
+        connection.execute(f"UPDATE {project_type}_project SET script_id=? WHERE project_id=?", (script_id, project_id))
+        return read_scripts(connection, project_id, script_id, project_type=project_type)[0]
 
 
-def list_scripts(project_id: str) -> list[dict]:
+def list_scripts(project_id: str, *, project_type: ProjectType = "pr") -> list[dict]:
     with read_connection() as connection:
-        return read_scripts(connection, project_id)
+        return read_scripts(connection, project_id, project_type=project_type)
 
 
-def get_script(project_id: str, script_id: str) -> dict | None:
+def get_script(project_id: str, script_id: str, *, project_type: ProjectType = "pr") -> dict | None:
     with read_connection() as connection:
-        return next(iter(read_scripts(connection, project_id, script_id)), None)
+        return next(iter(read_scripts(connection, project_id, script_id, project_type=project_type)), None)
 
 
 def get_script_context(project_id: str) -> dict:
@@ -131,14 +140,16 @@ def get_script_context(project_id: str) -> dict:
     return {"script": script, "script_assets": assets}
 
 
-def replace_script(project_id: str, script_id: str, name: str, chapters: list[dict]) -> dict | None:
+def replace_script(project_id: str, script_id: str, name: str, chapters: list[dict], *,
+                   project_type: ProjectType = "pr") -> dict | None:
     with write_connection() as connection:
-        changed = connection.execute("UPDATE scripts SET name=? WHERE project_id=? AND script_id=?", (name, project_id, script_id))
+        changed = connection.execute("UPDATE scripts SET name=? WHERE project_id=? AND project_type=? AND script_id=?",
+                                     (name, project_id, project_type, script_id))
         if not changed.rowcount:
             return None
         connection.execute("DELETE FROM chapters WHERE script_id=?", (script_id,))
-        _write_chapters(connection, project_id, script_id, chapters)
-        return read_scripts(connection, project_id, script_id)[0]
+        _write_chapters(connection, project_id, script_id, chapters, project_type)
+        return read_scripts(connection, project_id, script_id, project_type=project_type)[0]
 
 
 def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, duration_ticks: int) -> None:
@@ -164,14 +175,15 @@ def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, d
     """, times)
 
 
-def patch_script_item(project_id: str, script_item_id: str, changes: dict, duration_ticks: int | None) -> dict:
+def patch_script_item(project_id: str, script_item_id: str, changes: dict, duration_ticks: int | None, *,
+                      project_type: ProjectType = "pr") -> dict:
     with write_connection() as connection:
-        require_current_project(connection, project_id)
+        require_current_project(connection, project_id, project_type=project_type)
         item = connection.execute("""
             SELECT i.script_item_id, i.position, i.start_ticks, i.end_ticks, c.script_id, c.position AS chapter_position
             FROM script_items AS i JOIN chapters AS c USING (chapter_id) JOIN scripts AS s USING (script_id)
-            WHERE s.project_id=? AND i.script_item_id=?
-        """, (project_id, script_item_id)).fetchone()
+            WHERE s.project_id=? AND s.project_type=? AND i.script_item_id=?
+        """, (project_id, project_type, script_item_id)).fetchone()
         if item is None:
             raise PremiereError("script_item_not_found", 404, "当前工程中找不到指定的脚本条目。")
 
@@ -181,7 +193,7 @@ def patch_script_item(project_id: str, script_item_id: str, changes: dict, durat
             if field in changes:
                 assets[field] = list(dict.fromkeys(changes[field]))
         if assets:
-            _validate_elements(connection, project_id, [(item["chapter_position"], {**assets, "position": item["position"]})])
+            _validate_elements(connection, project_id, [(item["chapter_position"], {**assets, "position": item["position"]})], project_type)
         if text is not None or assets:
             connection.execute("""
                 UPDATE script_items SET text=COALESCE(?, text), audio_element_ids_json=COALESCE(?, audio_element_ids_json),
@@ -190,30 +202,31 @@ def patch_script_item(project_id: str, script_item_id: str, changes: dict, durat
                   json.dumps(assets["other_element_ids"]) if "other_element_ids" in assets else None, script_item_id))
         if duration_ticks is not None and duration_ticks != int(item["end_ticks"]) - int(item["start_ticks"]):
             _retime_following_items(connection, item, duration_ticks)
-        return {**read_scripts(connection, project_id, item["script_id"])[0], "script_item_id": script_item_id}
+        return {**read_scripts(connection, project_id, item["script_id"], project_type=project_type)[0], "script_item_id": script_item_id}
 
 
-def delete_script(project_id: str, script_id: str) -> bool:
+def delete_script(project_id: str, script_id: str, *, project_type: ProjectType = "pr") -> bool:
     with write_connection() as connection:
-        result = connection.execute("DELETE FROM scripts WHERE project_id=? AND script_id=?", (project_id, script_id))
+        result = connection.execute("DELETE FROM scripts WHERE project_id=? AND project_type=? AND script_id=?",
+                                    (project_id, project_type, script_id))
         if result.rowcount:
-            connection.execute("""
-                UPDATE pr_project SET script_id=(
-                    SELECT script_id FROM scripts WHERE project_id=? ORDER BY rowid DESC LIMIT 1
+            connection.execute(f"""
+                UPDATE {project_type}_project SET script_id=(
+                    SELECT script_id FROM scripts WHERE project_id=? AND project_type=? ORDER BY rowid DESC LIMIT 1
                 ) WHERE project_id=? AND script_id IS NULL
-            """, (project_id, project_id))
+            """, (project_id, project_type, project_id))
         return result.rowcount > 0
 
 
-def script_element_ids(connection: sqlite3.Connection, project_id: str) -> set[str]:
+def script_element_ids(connection: sqlite3.Connection, project_id: str, *, project_type: ProjectType = "pr") -> set[str]:
     """工程同步时保留脚本仍在引用的素材。"""
     return {row[0] for row in connection.execute("""
         WITH project_items AS (
             SELECT i.audio_element_ids_json, i.other_element_ids_json
             FROM script_items AS i JOIN chapters AS c USING (chapter_id)
-            JOIN scripts AS s USING (script_id) WHERE s.project_id=?
+            JOIN scripts AS s USING (script_id) WHERE s.project_id=? AND s.project_type=?
         )
         SELECT audio.value FROM project_items JOIN json_each(audio_element_ids_json) AS audio
         UNION
         SELECT other.value FROM project_items JOIN json_each(other_element_ids_json) AS other
-    """, (project_id,))}
+    """, (project_id, project_type))}

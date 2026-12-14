@@ -8,6 +8,7 @@ from .ae_project import AfterEffectsAppArgs
 PropertyIndex = Annotated[int, Field(ge=1)]
 PropertyName = Annotated[str, Field(pattern=r"\S")]
 PropertyPath = Annotated[list[PropertyIndex | PropertyName], Field(min_length=1, max_length=32)]
+PuppetPosition = Annotated[list[Finite], Field(min_length=2, max_length=2)]
 Influence = Annotated[float, Field(ge=0.1, le=100, allow_inf_nan=False)]
 ControlTime = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 
@@ -26,6 +27,20 @@ class ReadPresetsArgs(AfterEffectsAppArgs):
 class ApplyPresetArgs(LayerArgs):
     preset_path: str = Field(pattern=r"\S")
     time_seconds: NonnegativeSeconds | None = None
+
+
+class ApplyPuppetPinsArgs(LayerArgs):
+    pin_count: int = Field(ge=1, le=8, description="要创建的原生位置图钉数量。")
+    positions: list[PuppetPosition] = Field(
+        min_length=1, max_length=8,
+        description="依次指定每颗钉的 [x, y]，单位为原合成像素，左上角为原点。",
+    )
+
+    @model_validator(mode="after")
+    def check_positions(self) -> "ApplyPuppetPinsArgs":
+        if len(self.positions) != self.pin_count or len({tuple(point) for point in self.positions}) != self.pin_count:
+            raise ValueError("positions 须包含与 pin_count 一致的不同坐标。")
+        return self
 
 
 class AddEffectArgs(LayerArgs):

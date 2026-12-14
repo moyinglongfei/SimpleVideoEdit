@@ -11,6 +11,7 @@ from .ae_layers import layer_element_key, read_layers, sync_layers
 from .project_catalog import _file_times
 from .project_revisions import _diff
 from .project_timeline import _ELEMENT_WRITE, _element_details, _ensure_element, _new_element
+from .scripts import read_scripts, script_element_ids
 
 
 def _project_details(connection: sqlite3.Connection, row: sqlite3.Row) -> dict:
@@ -43,10 +44,14 @@ def _project_details(connection: sqlite3.Connection, row: sqlite3.Row) -> dict:
         comp_id = composition["comp_id"]
         recorded = previous_comps.get(comp_id, {}).get("layers", [])
         composition["layers"] = layers_by_comp.get(comp_id, recorded)
+    scripts = read_scripts(connection, row["project_id"], project_type="ae")
+    script_id = row["script_id"]
     return {
         **snapshot, "project_id": row["project_id"],
         "created_at": row["created_at"], "edited_at": row["edited_at"], "saved_at": row["saved_at"],
         "edit_version": row["edit_version"],
+        "script_id": script_id, "script": next((script for script in scripts if script["script_id"] == script_id), None),
+        "scripts": scripts,
         "elements": elements, "folders": folders, "compositions": compositions or snapshot.get("compositions", []),
     }
 
@@ -79,9 +84,12 @@ def _sync_element_links(
         current[element_id] = []
         element_ids[key] = element_id
 
+    referenced = script_element_ids(connection, project_id, project_type="ae")
     updates = []
     for element_id, projects in assignments.items():
         folder_ids = current.get(element_id)
+        if folder_ids is None and element_id in referenced:
+            folder_ids = []
         if folder_ids == projects.get(project_id):
             continue
         if folder_ids is None:

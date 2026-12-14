@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from core.workspace import require_workspace_project_id, restore_workspace
 from database.connection import DatabaseError
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
@@ -105,6 +106,14 @@ def _target_path(args: ReadProjectArgs) -> Path | None:
     return _project_path(args.project_path) if args.project_path is not None else None
 
 
+def workspace_project_args[T: ReadProjectArgs](args: T) -> T:
+    project_id = require_workspace_project_id(args.project_id, project_type="ae")
+    target = args.model_copy(update={"project_id": project_id, "project_path": None})
+    if args.project_path is not None and _target_path(args) != _target_path(target):
+        raise AfterEffectsError("workspace_project_mismatch", 409, "指定路径与工作间关联的 AE 工程不一致。")
+    return target
+
+
 def _save_snapshot(result: dict[str, Any], path: Path, *, action: str | None = None) -> dict[str, Any]:
     sources = result.get("media_paths")
     if not isinstance(sources, list) or any(not isinstance(source, str) or not Path(source).is_absolute() for source in sources):
@@ -198,13 +207,35 @@ def read_project(args: ReadProjectArgs) -> dict[str, Any]:
 
 def open_project(args: ProjectFileArgs) -> dict[str, Any]:
     """打开指定的 .aep 文件并读取工程信息。"""
-    path = _target_path(args)
+    path = _target_path(args) or _target_path(workspace_project_args(args))
     assert path is not None
     if not path.is_file():
         raise _error("ae_project_not_found")
     result = _call("open_project", {"project_path": str(path)}, timeout=30)
     _confirm_project(result, path)
     return {**_save_switched_project(result, path), "opened": True}
+
+
+def activate_project(args: ReadProjectArgs) -> dict[str, Any]:
+    """读取选定工程的实时快照，必要时先切换到该工程。"""
+    path = _target_path(args)
+    if path is None:
+        return read_project(args)
+    try:
+        return read_project(ReadProjectArgs(project_path=str(path)))
+    except AfterEffectsError as error:
+        if error.code not in {"ae_project_mismatch", "ae_no_project"}:
+            raise
+    return open_project(ProjectFileArgs(project_path=str(path)))
+
+
+def ensure_project_open(args: ReadProjectArgs) -> None:
+    path = _target_path(args)
+    assert path is not None
+    state = _call("watch_state", {}, timeout=2)
+    active = state.get("project_path")
+    if not isinstance(active, str) or normcase(active) != normcase(str(path)):
+        open_project(ProjectFileArgs(project_path=str(path)))
 
 
 def close_project(args: ReadProjectArgs) -> dict[str, Any]:
@@ -228,6 +259,17 @@ def close_project(args: ReadProjectArgs) -> dict[str, Any]:
         result["project_id"] = stored["project_id"]
         result["edit_version"] = stored["edit_version"]
     return result
+
+
+def save_project(args: ReadProjectArgs) -> dict[str, Any]:
+    """立即保存工作间的 AE 工程，并同步保存时间和工程快照。"""
+    path = _target_path(args)
+    result = _call("save_project", {"project_path": str(path) if path else None}, timeout=30)
+    actual = _confirm_project(result, path)
+    if result.get("saved") is not True or actual is None or not actual.is_file():
+        raise _error("ae_project_save_failed")
+    stored = _save_snapshot(result, actual, action="ae_save_project")
+    return {key: stored[key] for key in ("project_id", "project_path", "edit_version", "saved_at", "saved")}
 
 
 def update_project(args: UpdateProjectArgs) -> dict[str, Any]:
@@ -254,7 +296,7 @@ def update_project(args: UpdateProjectArgs) -> dict[str, Any]:
 
 def delete_project(args: ProjectFileArgs) -> dict[str, Any]:
     """把未打开的工程文件改名为可恢复的副本。"""
-    requested = _target_path(args)
+    requested = _target_path(args) or _target_path(workspace_project_args(args))
     assert requested is not None
     path = _managed_path(str(requested))
     if not path.is_file():
@@ -275,6 +317,8 @@ def delete_project(args: ProjectFileArgs) -> dict[str, Any]:
             raise AfterEffectsError("ae_project_catalog_unavailable", 503, "工程已移到可恢复位置，目录记录尚未删除。",
                                     details={"project_path": str(path), "deleted_path": str(deleted)}) from error
         raise _error("ae_project_catalog_unavailable") from error
+    if project_id is not None:
+        restore_workspace()
     return {"deleted": True, "project_id": project_id, "project_path": str(path), "deleted_path": str(deleted)}
 
 
