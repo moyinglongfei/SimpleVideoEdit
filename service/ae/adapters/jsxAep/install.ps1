@@ -29,6 +29,6 @@ if ((Get-ItemPropertyValue -LiteralPath $registry -Name PlayerDebugMode -ErrorAc
 Write-Host "AE Link 已安装到 $destination"
 Write-Host "当前用户的 CEP $CepVersion 已启用开发模式。"
 if (Get-Process -Name AfterFX -ErrorAction SilentlyContinue) {
-    Write-Host '请保存当前工程并重新打开 After Effects，让应用加载新面板。'
+    Write-Host '请保存当前工程并重启 After Effects，让应用加载新版 AE Link。'
 }
-Write-Host 'AE Link 会随 After Effects 启动。若面板未加载，可在「窗口 → 扩展」中打开 SimpleVideoEdit AE Link。'
+Write-Host 'AE Link 配置为在 After Effects 启动或激活时于后台加载。可用 ae_start_app 检查 bridge_ready。'

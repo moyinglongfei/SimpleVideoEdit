@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="7.0" ExtensionBundleId="com.simplevideoedit.aelink"
-    ExtensionBundleVersion="1.1.0" ExtensionBundleName="SimpleVideoEdit AE Link">
+    ExtensionBundleVersion="1.2.0" ExtensionBundleName="SimpleVideoEdit AE Link">
     <ExtensionList>
-        <Extension Id="com.simplevideoedit.aelink.panel" Version="1.1.0" />
+        <Extension Id="com.simplevideoedit.aelink.panel" Version="1.2.0" />
     </ExtensionList>
     <ExecutionEnvironment>
         <HostList>
@@ -26,16 +26,19 @@
                     </CEFCommandLine>
                 </Resources>
                 <Lifecycle>
-                    <AutoVisible>true</AutoVisible>
+                    <AutoVisible>false</AutoVisible>
                     <StartOn>
                         <Event>com.adobe.csxs.events.ApplicationInitialized</Event>
+                        <Event>com.adobe.csxs.events.ApplicationActivate</Event>
                     </StartOn>
                 </Lifecycle>
                 <UI>
-                    <Type>Panel</Type>
-                    <Menu>SimpleVideoEdit AE Link</Menu>
+                    <Type>Custom</Type>
                     <Geometry>
-                        <Size><Width>320</Width><Height>90</Height></Size>
+                        <Size>
+                            <Height>1</Height>
+                            <Width>1</Width>
+                        </Size>
                     </Geometry>
                 </UI>
             </DispatchInfo>

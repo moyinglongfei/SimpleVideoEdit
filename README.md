@@ -38,7 +38,7 @@ uv venv --python 3.12 --seed .venv
 .\service\ae\adapters\jsxAep\install.ps1
 ```
 
-脚本默认使用 CEP 11，使用 CEP 12 时在相应安装命令末尾添加 `-CepVersion 12`。安装后启动 Adobe 软件；若软件已经运行，请先保存工程再重启。PR 中确认「窗口 → 扩展 → Pymiere Link」已打开。AE Link 会随 AE 启动，若未自动加载，可尝试在「窗口 → 扩展」中打开 SimpleVideoEdit AE Link。
+脚本默认使用 CEP 11，使用 CEP 12 时在相应安装命令末尾添加 `-CepVersion 12`。安装后启动 Adobe 软件；若软件已经运行，请先保存工程再重启。PR 中确认「窗口 → 扩展 → Pymiere Link」已打开。AE Link 配置为后台加载，可用 `ae_start_app` 的 `bridge_ready` 确认连接。
 
 目前 PR 低于 25.6 的版本走 Pymiere 适配器，25.6 起的 UXP 适配器仍待实现，相关调用会返回 `501`。具体安装说明见下文。
 
@@ -119,7 +119,7 @@ AE 适配器在 `service/ae/adapters/`。`jsxAep/` 提供 `ping()`、`run_script
 .\service\ae\adapters\jsxAep\install.ps1
 ```
 
-脚本把面板装到 `%APPDATA%\Adobe\CEP\extensions\com.simplevideoedit.aelink`，并为当前用户启用对应版本的 CEP 开发模式，以便加载未签名的本地面板。默认使用 AE 2024 的 CEP 11，使用 CEP 12 的 AE（如 AE 2025）时加 `-CepVersion 12`。AE Link 会随 After Effects 启动。如果 AE 已在运行，安装后保存工程并重启。若面板未自动加载，可在「窗口 → 扩展」中打开 **SimpleVideoEdit AE Link**。面板在 `127.0.0.1:2000` 使用与 pydobe 相同的 `to_eval` 请求，已运行的 pydobe 面板也可以作为接收端。 [Adobe CEP 开发文档](https://github.com/Adobe-CEP/CEP-Resources/blob/master/CEP_11.x/Documentation/CEP%2011.1%20HTML%20Extension%20Cookbook.md) · [pydobe 的 Python 桥接](https://github.com/LisaGG89/pydobe/blob/main/pydobe/core.py)
+脚本把扩展装到 `%APPDATA%\Adobe\CEP\extensions\com.simplevideoedit.aelink`，并为当前用户启用对应版本的 CEP 开发模式，以便加载未签名的本地扩展。默认使用 AE 2024 的 CEP 11，使用 CEP 12 的 AE（如 AE 2025）时加 `-CepVersion 12`。AE Link 使用隐藏的 `Custom` 扩展，由应用初始化和激活事件触发。如果 AE 已在运行，安装后保存工程并重启。桥接在 `127.0.0.1:2000` 使用与 pydobe 相同的 `to_eval` 请求，已运行的 pydobe 面板也可以作为接收端。[Adobe CEP 开发文档](https://github.com/Adobe-CEP/CEP-Resources/blob/master/CEP_11.x/Documentation/CEP%2011.1%20HTML%20Extension%20Cookbook.md#invisible-html-extensions) · [pydobe 的 Python 桥接](https://github.com/LisaGG89/pydobe/blob/main/pydobe/core.py)
 
 ```python
 from service.ae.adapters.jsxAep import evaluate
@@ -129,7 +129,7 @@ info = evaluate("return {version: String(app.version), label: args.label};", {"l
 
 AE 工程入口在 `service/ae/project/`，参数模型在 `model/ae_project.py`。FastAPI 和 MCP 提供 `ae_create_project`、`ae_read_project`、`ae_list_projects`、`ae_update_project` 和 `ae_delete_project`。创建默认写入 `projects/工程名/工程名.aep`。读取时省略 `project_id` 会同步 AE 当前工程，传入 `project_id` 则直接查 SQLite。各合成的 `layers` 按时间轴顺序列出图层 ID、时间范围、来源、静态变换和效果。`ae_list_projects` 查看已登记的工程。更新可保存、另存或修改色深。删除将已关闭的本地工程改名为同目录的 `.deleted` 文件，移除登记并返回恢复路径。
 
-FastAPI 和 MCP 都提供四个 AE 生命周期工具。`ae_start_app` 启动 Windows 上的 After Effects 并返回 `bridge_ready`，自定义安装可传 `executable_path`。`ae_open_project` 接收 `.aep` 绝对路径或 AE 工程 ID。`ae_close_project` 保存并关闭当前工程，可用路径或 ID 核对目标。`ae_quit_app` 保存工程并正常退出应用。工程操作通过已打开的 AE Link 面板执行。首次未保存的工程会另存到 `projects/AE-Recovery-*.aep`，路径随结果返回。
+FastAPI 和 MCP 都提供四个 AE 生命周期工具。`ae_start_app` 启动 Windows 上的 After Effects 并返回 `bridge_ready`，自定义安装可传 `executable_path`。`ae_open_project` 接收 `.aep` 绝对路径或 AE 工程 ID。`ae_close_project` 保存并关闭当前工程，可用路径或 ID 核对目标。`ae_quit_app` 保存工程并正常退出应用。工程操作通过 AE Link 执行。首次未保存的工程会另存到 `projects/AE-Recovery-*.aep`，路径随结果返回。
 
 AE 合成工具包括 `ae_create_composition`、`ae_switch_composition` 和 `ae_capture_frame`。用 `ae_read_project` 查询合成 ID。创建合成后会打开它并保存工程。抓帧使用当前活动合成，时间相对于合成起点；给 `times_seconds` 传多个时间点会得到一张带时间标签的 PNG。抓帧由 AE 原生渲染队列执行，按已保存输出模块模板的实际格式优先选择 PNG，也支持 TIFF、Photoshop 和 JPEG。可在 AE 的「编辑 → 模板 → 输出模块」中保存自定义 PNG 序列模板。
 

@@ -528,7 +528,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             "用于分析的压缩视频和图片拼图只供模型查看，工程中使用原始素材。\n"
             "Premiere 工具默认使用当前工作间的工程。调用 premiere_switch_project 切换工程，"
             "可用 premiere_open_project 打开工程，premiere_close_project 保存并关闭工程。"
-            "AE 应用和工程使用 ae_start_app、ae_quit_app、ae_open_project、ae_close_project 管理，工程操作需打开 AE Link。"
+            "AE 应用和工程使用 ae_start_app、ae_quit_app、ae_open_project、ae_close_project 管理。工程操作依赖 AE Link，可用 ae_start_app 检查桥接是否就绪。"
             "用 ae_list_projects 查已登记的 AE 工程，ae_read_project 传 project_id 可离线查看工程与素材。"
             "在 AE 合成内用 ae_place_element 创建原生文字、形状或导入素材，用 ae_read_layer 查看稳定图层 ID。"
             "用 ae_read_keyframe_properties 或 ae_read_effect_parameters 查实际属性路径，使用 ae_add_keyframes 在 AE 内制作关键帧。"

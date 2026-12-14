@@ -29,7 +29,7 @@ def _request(method: str, timeout: float, *, payload: dict | None = None) -> str
     except (httpx.ReadTimeout, httpx.WriteTimeout) as error:
         raise AfterEffectsError("ae_bridge_timeout", 504, "等待 After Effects 桥接响应超时。") from error
     except httpx.RequestError as error:
-        raise AfterEffectsError("ae_bridge_unavailable", 503, "无法连接 After Effects 桥接。请打开 AE Link 面板。") from error
+        raise AfterEffectsError("ae_bridge_unavailable", 503, "无法连接 After Effects 桥接。请确认已安装 AE Link，并在安装后重启 AE。") from error
     except httpx.HTTPStatusError as error:
         raise AfterEffectsError("ae_bridge_rejected", 502, "After Effects 桥接拒绝了请求。",
                                 details={"bridge_status": error.response.status_code}) from error

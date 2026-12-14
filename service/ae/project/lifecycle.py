@@ -7,7 +7,7 @@ from .observer import observer
 
 
 def start_app(args: StartAfterEffectsArgs) -> dict:
-    """启动 AE，并分别报告进程和 AE Link 面板的状态。"""
+    """启动 AE，并分别报告进程和 AE Link 的状态。"""
     pid = after_effects_pid()
     already_running = pid is not None
     if pid is None:
