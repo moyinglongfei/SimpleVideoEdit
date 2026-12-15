@@ -1,10 +1,10 @@
 from pathlib import Path
 from typing import Literal
 
-from database.repositories.project_revisions import record_native_placement
+from database.repositories.pr_project_revisions import record_native_placement
 from exceptions import PremiereError
 from exceptions.premiere_tools import ELEMENT_FAILURES
-from model.element import (
+from model.pr_element import (
     PlaceAdjustmentLayerArgs, PlaceAudioArgs, PlaceImageArgs, PlaceSubtitleArgs, PlaceTextArgs, PlaceVideoArgs,
 )
 from service.element.crud import encode_analysis_data
@@ -31,11 +31,11 @@ def _place_native(args: PlaceTextArgs | PlaceSubtitleArgs, expected_version: int
 
 
 def place_text(args: PlaceTextArgs, *, expected_version: int) -> dict:
-    return _place_native(args, expected_version, "premiere_place_text")
+    return _place_native(args, expected_version, "place_text")
 
 
 def place_subtitle(args: PlaceSubtitleArgs, *, expected_version: int) -> dict:
-    return _place_native(args, expected_version, "premiere_place_subtitle")
+    return _place_native(args, expected_version, "place_subtitle")
 
 
 def place_adjustment_layer(args: PlaceAdjustmentLayerArgs) -> dict:

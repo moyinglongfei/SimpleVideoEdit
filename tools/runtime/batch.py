@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 from core.workspace import get_current_workspace, require_workspace_project_id
 from database.connection import DatabaseError
 from exceptions import PremiereError, WorkspaceProjectNotFound
-from model.element import NativePlacementArgs
+from model.pr_element import NativePlacementArgs
 from model.pr_project import ProjectArgs, ProjectEditArgs
 from model.tool import BatchToolArgs
 from service.pr.adapters.index import backend_scope
@@ -61,7 +61,7 @@ class BatchEditRun:
             self.unconfirmed = True
         elif isinstance(inputs, ProjectEditArgs) and not result.get("unchanged"):
             self.changed = True
-        if name == "premiere_create_sequence" and result.get("sequence_id"):
+        if name == "create_sequence" and result.get("sequence_id"):
             self.session.sequence_id = result["sequence_id"]
             self.session.clip_sources.clear()
         return result
@@ -96,8 +96,8 @@ class BatchEditRun:
 
 
 def _selects_project(name: str, arguments: dict) -> bool:
-    return name in {"premiere_switch_project", "premiere_open_project"} or (
-        name == "premiere_create_project" and arguments.get("switch_workspace") is True
+    return name in {"switch_project", "pr_open_project"} or (
+        name == "pr_create_project" and arguments.get("switch_workspace") is True
     )
 
 
@@ -180,7 +180,7 @@ def batch_adjust(
     from .dispatch import PR_TOOLS, dispatch_step, start_batch_edit
 
     return _execute_batch(
-        args, models={name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()}, batch_name="premiere_batch_adjust",
+        args, models={name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()}, batch_name="batch_adjust",
         invoke=dispatch_step, start_edit=start_batch_edit,
         expected_version=expected_version, include_changes=include_changes, progress=progress,
     )
@@ -228,7 +228,7 @@ def _execute_batch(
         model = models[call.name]
         edit = issubclass(model, ProjectEditArgs)
         grouped = (edit and not issubclass(model, NativePlacementArgs)) or (
-            editor is not None and call.name in {"premiere_read_effect_parameters", "premiere_read_clip"}
+            editor is not None and call.name in {"pr_read_effect_parameters", "read_clip"}
         )
         if not grouped and not finish_edits():
             break
@@ -284,19 +284,19 @@ def _execute_batch(
                 step.update(status=operation.status, result=result)
                 if operation.error_code:
                     step["error"] = {"code": operation.error_code}
-                if call.name in {"premiere_switch_project", "premiere_open_project"} or result.get("workspace_switched"):
+                if call.name in {"switch_project", "pr_open_project"} or result.get("workspace_switched"):
                     project_id = result["project_id"]
                     version = result.get("edit_version")
                     sequence_id = result.get("active_sequence_id")
                     workspace_switched = True
-                elif call.name == "premiere_switch_sequence":
+                elif call.name == "switch_sequence":
                     sequence_id = result["active_sequence_id"]
-                elif call.name in {"premiere_quit_app", "premiere_restart_app"}:
+                elif call.name in {"pr_quit_app", "restart_app"}:
                     sequence_id = None
                 elif edit and result.get("project_id") == project_id:
                     if isinstance(result.get("edit_version"), int):
                         version = result["edit_version"]
-                    if call.name == "premiere_create_sequence" and result.get("sequence_id"):
+                    if call.name == "create_sequence" and result.get("sequence_id"):
                         sequence_id = result["sequence_id"]
                 if sequence_id is None and result.get("project_id") == project_id:
                     sequence_id = result.get("active_sequence_id") or result.get("sequence_id")

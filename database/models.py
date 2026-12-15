@@ -51,8 +51,8 @@ CREATE_AE_EFFECTS = """
         synced_at TEXT NOT NULL
     )
 """
-CREATE_AE_COMPOSITION = """
-    CREATE TABLE IF NOT EXISTS ae_composition (
+CREATE_COMPOSITION = """
+    CREATE TABLE IF NOT EXISTS composition (
         project_id TEXT NOT NULL REFERENCES ae_project(project_id) ON DELETE CASCADE,
         comp_id INTEGER NOT NULL,
         name TEXT NOT NULL,
@@ -71,24 +71,24 @@ CREATE_AE_COMPOSITION = """
         PRIMARY KEY (project_id, comp_id)
     )
 """
-CREATE_PROJECT_FOLDER = """
-    CREATE TABLE IF NOT EXISTS project_folder (
+CREATE_FOLDERS = """
+    CREATE TABLE IF NOT EXISTS folder (
         project_id TEXT NOT NULL REFERENCES ae_project(project_id) ON DELETE CASCADE,
         folder_id INTEGER NOT NULL,
         parent_folder_id INTEGER,
         name TEXT NOT NULL,
         PRIMARY KEY (project_id, folder_id),
-        FOREIGN KEY (project_id, parent_folder_id) REFERENCES project_folder(project_id, folder_id)
+        FOREIGN KEY (project_id, parent_folder_id) REFERENCES folder(project_id, folder_id)
             DEFERRABLE INITIALLY DEFERRED
     )
 """
-CREATE_AE_LAYER = """
-    CREATE TABLE IF NOT EXISTS ae_layer (
+CREATE_LAYER = """
+    CREATE TABLE IF NOT EXISTS layer (
         project_id TEXT NOT NULL,
         comp_id INTEGER NOT NULL,
         layer_id INTEGER NOT NULL,
         layer_index INTEGER NOT NULL CHECK (layer_index >= 1),
-        element_id TEXT REFERENCES project_elements(element_id) ON DELETE SET NULL,
+        element_id TEXT REFERENCES element(element_id) ON DELETE SET NULL,
         parent_layer_id INTEGER,
         name TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -103,11 +103,25 @@ CREATE_AE_LAYER = """
         edited_at TEXT NOT NULL,
         edit_version INTEGER,
         PRIMARY KEY (project_id, comp_id, layer_id),
-        FOREIGN KEY (project_id, comp_id) REFERENCES ae_composition(project_id, comp_id) ON DELETE CASCADE
+        FOREIGN KEY (project_id, comp_id) REFERENCES composition(project_id, comp_id) ON DELETE CASCADE
+    )
+"""
+CREATE_LAYER_RELATIONSHIPS = """
+    CREATE TABLE IF NOT EXISTS layer_relationship (
+        project_id TEXT NOT NULL,
+        comp_id INTEGER NOT NULL,
+        layer_id INTEGER NOT NULL,
+        relation_type TEXT NOT NULL CHECK (relation_type IN ('parent', 'track_matte')),
+        target_layer_id INTEGER NOT NULL CHECK (target_layer_id <> layer_id),
+        matte_type TEXT CHECK (matte_type IN ('alpha', 'alpha_inverted', 'luma', 'luma_inverted')),
+        CHECK ((relation_type = 'track_matte') = (matte_type IS NOT NULL)),
+        PRIMARY KEY (project_id, comp_id, layer_id, relation_type),
+        FOREIGN KEY (project_id, comp_id, layer_id) REFERENCES layer(project_id, comp_id, layer_id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id, comp_id, target_layer_id) REFERENCES layer(project_id, comp_id, layer_id) ON DELETE CASCADE
     )
 """
 CREATE_ELEMENTS = """
-    CREATE TABLE IF NOT EXISTS project_elements (
+    CREATE TABLE IF NOT EXISTS element (
         element_id TEXT PRIMARY KEY NOT NULL,
         path TEXT,
         path_key TEXT UNIQUE,
@@ -125,7 +139,7 @@ CREATE_ELEMENTS = """
     )
 """
 CREATE_SEQUENCES = """
-    CREATE TABLE IF NOT EXISTS project_sequences (
+    CREATE TABLE IF NOT EXISTS sequence (
         project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         sequence_id TEXT NOT NULL,
         name TEXT,
@@ -137,11 +151,11 @@ CREATE_SEQUENCES = """
     )
 """
 CREATE_CLIPS = """
-    CREATE TABLE IF NOT EXISTS project_clips (
+    CREATE TABLE IF NOT EXISTS clip (
         project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         sequence_id TEXT NOT NULL,
         clip_id TEXT NOT NULL,
-        element_id TEXT NOT NULL REFERENCES project_elements(element_id) ON DELETE CASCADE,
+        element_id TEXT NOT NULL REFERENCES element(element_id) ON DELETE CASCADE,
         name TEXT NOT NULL,
         track_type TEXT NOT NULL,
         track_number INTEGER NOT NULL,
@@ -160,7 +174,7 @@ CREATE_CLIPS = """
         edited_at TEXT NOT NULL,
         edit_version INTEGER NOT NULL,
         PRIMARY KEY (project_id, sequence_id, clip_id),
-        FOREIGN KEY (project_id, sequence_id) REFERENCES project_sequences(project_id, sequence_id) ON DELETE CASCADE
+        FOREIGN KEY (project_id, sequence_id) REFERENCES sequence(project_id, sequence_id) ON DELETE CASCADE
     )
 """
 CREATE_SCRIPTS = """
@@ -220,8 +234,8 @@ CREATE_SCRIPT_ITEMS = """
         UNIQUE (chapter_id, position)
     )
 """
-CREATE_REVISIONS = """
-    CREATE TABLE IF NOT EXISTS project_revisions (
+CREATE_PR_REVISIONS = """
+    CREATE TABLE IF NOT EXISTS pr_project_revisions (
         project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         edit_version INTEGER NOT NULL,
         base_version INTEGER NOT NULL,
@@ -232,14 +246,14 @@ CREATE_REVISIONS = """
         PRIMARY KEY (project_id, edit_version)
     )
 """
-CREATE_PROJECT_BINS = """
-    CREATE TABLE IF NOT EXISTS project_bins (
+CREATE_BINS = """
+    CREATE TABLE IF NOT EXISTS bin (
         project_id TEXT NOT NULL REFERENCES pr_project(project_id) ON DELETE CASCADE,
         bin_id TEXT NOT NULL,
         parent_bin_id TEXT,
         name TEXT NOT NULL,
         PRIMARY KEY (project_id, bin_id),
-        FOREIGN KEY (project_id, parent_bin_id) REFERENCES project_bins(project_id, bin_id)
+        FOREIGN KEY (project_id, parent_bin_id) REFERENCES bin(project_id, bin_id)
             DEFERRABLE INITIALLY DEFERRED
     )
 """
@@ -257,8 +271,8 @@ WORKSPACES_CURRENT_INDEX = """
     CREATE UNIQUE INDEX IF NOT EXISTS workspaces_single_current
     ON workspaces (is_current) WHERE is_current = 1
 """
-CREATE_EFFECTS = """
-    CREATE TABLE IF NOT EXISTS effects (
+CREATE_PR_EFFECTS = """
+    CREATE TABLE IF NOT EXISTS pr_effect (
         category TEXT NOT NULL CHECK (category IN ('video_effect', 'video_transition')),
         name TEXT NOT NULL,
         premiere_version TEXT NOT NULL,

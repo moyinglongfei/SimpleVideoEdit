@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .ae_layer import NonnegativeSeconds, PlaceLayerArgs
+from .layer import Finite, NonnegativeSeconds, PlaceLayerArgs
 from .ae_project import AfterEffectsAppArgs
 
 ColorChannel = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -15,6 +15,9 @@ class FootageElementArgs(AfterEffectsAppArgs):
     media_path: str | None = Field(default=None, pattern=r"\S")
     element_id: str | None = Field(default=None, pattern=r"\S")
     source_start_seconds: NonnegativeSeconds = 0
+    import_mode: Literal["footage", "layered"] | None = Field(
+        default=None, description="默认按素材导入。仅 PSD 图片可传 layered，保留各图层的尺寸并创建预合成。",
+    )
 
     @model_validator(mode="after")
     def check_source(self) -> "FootageElementArgs":
@@ -22,6 +25,8 @@ class FootageElementArgs(AfterEffectsAppArgs):
             raise ValueError("请提供 media_path 或 element_id 中的一项。")
         if self.kind == "image" and self.source_start_seconds != 0:
             raise ValueError("静态图片的素材入点必须为 0。")
+        if self.import_mode == "layered" and self.kind != "image":
+            raise ValueError("layered 导入模式仅用于 PSD 图片。")
         return self
 
 
@@ -57,8 +62,23 @@ class NullElementArgs(AfterEffectsAppArgs):
     kind: Literal["null"]
 
 
+class CameraElementArgs(AfterEffectsAppArgs):
+    kind: Literal["camera"]
+    point_of_interest: list[Finite] | None = Field(
+        default=None, min_length=2, max_length=2, description="初始观察目标的合成坐标 [x, y]，默认是合成中心。",
+    )
+
+
+class LightElementArgs(AfterEffectsAppArgs):
+    kind: Literal["light"]
+    light_type: Literal["spot", "point", "parallel", "ambient"] = "spot"
+    color: RGB | None = Field(default=None, description="灯光颜色 [r, g, b]，各分量取 0 到 1。")
+    intensity_percent: Finite | None = Field(default=None, description="灯光强度百分比，100 表示 100%。")
+
+
 class PlaceElementArgs(PlaceLayerArgs):
     element: Annotated[
-        FootageElementArgs | TextElementArgs | ShapeElementArgs | SolidElementArgs | NullElementArgs,
+        FootageElementArgs | TextElementArgs | ShapeElementArgs | SolidElementArgs | NullElementArgs
+        | CameraElementArgs | LightElementArgs,
         Field(discriminator="kind"),
     ]

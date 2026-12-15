@@ -139,12 +139,12 @@ def record_native_placement(
         now = _timestamp(datetime.now(timezone.utc))
         changes = _diff(before, snapshot)
         sync_timeline(connection, project_id, snapshot, version, now)
-        connection.execute("UPDATE project_elements SET source=?, analyze=?, analysis_data_json=? WHERE element_id=?",
+        connection.execute("UPDATE element SET source=?, analyze=?, analysis_data_json=? WHERE element_id=?",
                            (metadata["source"], json.dumps(metadata["analyze"], ensure_ascii=False),
                             metadata.get("analysis_data_json"), placement["element_id"]))
         connection.execute("UPDATE pr_project SET edit_version=?, snapshot_json=?, edited_at=?, saved_at=? WHERE project_id=?",
                            (version, json.dumps(snapshot, ensure_ascii=True), now, now, project_id))
-        connection.execute("INSERT INTO project_revisions VALUES (?, ?, ?, 'agent', ?, ?, ?)",
+        connection.execute("INSERT INTO pr_project_revisions VALUES (?, ?, ?, 'agent', ?, ?, ?)",
                            (project_id, version, expected_version, action, now, json.dumps(changes, ensure_ascii=True)))
         apply()
         return version
@@ -195,14 +195,14 @@ def sync_project(
         sync_timeline(connection, project_id, snapshot, version, now)
         for metadata in element_metadata or ():
             updated = connection.execute("""
-                UPDATE project_elements SET source=?, analyze=?, analysis_data_json=COALESCE(?, analysis_data_json)
+                UPDATE element SET source=?, analyze=?, analysis_data_json=COALESCE(?, analysis_data_json)
                 WHERE element_id=? AND kind='adjustment_layer'
             """, (metadata["source"], json.dumps(metadata["analyze"], ensure_ascii=False),
                   metadata["analysis_data_json"], metadata["element_id"]))
-            if updated.rowcount == 0 and action == "premiere_place_adjustment_layer":
+            if updated.rowcount == 0 and action == "place_adjustment_layer":
                 raise PremiereError("adjustment_layer_snapshot_missing", 502, "工程快照未包含已放置的调整图层。")
         if version != base_version:
-            connection.execute("INSERT INTO project_revisions VALUES (?, ?, ?, ?, ?, ?, ?)", (
+            connection.execute("INSERT INTO pr_project_revisions VALUES (?, ?, ?, ?, ?, ?, ?)", (
                 project_id, version, base_version, "agent" if action else "premiere",
                 action or "premiere_change", now, json.dumps(changes, ensure_ascii=True),
             ))
@@ -214,7 +214,7 @@ def changes_since(project_id: str, after_version: int) -> dict | None:
     if not database_exists():
         return None
     with read_connection() as connection:
-        if not table_exists(connection, "project_revisions"):
+        if not table_exists(connection, "pr_project_revisions"):
             return None
         project = connection.execute("SELECT edit_version FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         if project is None:
@@ -222,7 +222,7 @@ def changes_since(project_id: str, after_version: int) -> dict | None:
         revisions = []
         for row in connection.execute(
             """SELECT edit_version, base_version, source, action, created_at, changes_json
-               FROM project_revisions WHERE project_id=? AND edit_version>? ORDER BY edit_version""",
+               FROM pr_project_revisions WHERE project_id=? AND edit_version>? ORDER BY edit_version""",
             (project_id, after_version),
         ):
             revision = dict(row)

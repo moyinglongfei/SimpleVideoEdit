@@ -1,7 +1,7 @@
-from model.element import DownloadMediaArgs
+from model.pr_element import DownloadMediaArgs
 from service.element import download_media
 
-NAME = "premiere_download_media"
+NAME = "download_media"
 DESCRIPTION = (
     "传入 URL 和可能的类型 image 或 video。自动尝试下载，返回分类和缓存路径。"
     "网站要求登录时会创建登录请求，也可用 request_cookies: true 发起。"

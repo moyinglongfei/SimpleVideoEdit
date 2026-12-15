@@ -11,7 +11,7 @@ import py_premiere
 from py_premiere.models.caption import read_font_size, write_font_size, write_payload_element
 
 from exceptions import PremiereError
-from model.element import PlaceSubtitleArgs, PlaceTextArgs
+from model.pr_element import PlaceSubtitleArgs, PlaceTextArgs
 from utils.text_layout import fit_text
 from utils.time import TICKS_PER_SECOND, seconds_to_ticks
 
@@ -34,7 +34,7 @@ def _require_project_closed(path: Path) -> None:
         ) from error
     if path in opened:
         raise PremiereError(
-            "native_project_is_open", 409, "请调用 premiere_close_project 保存并关闭目标工程，再执行原生放置。",
+            "native_project_is_open", 409, "请调用 pr_close_project 保存并关闭目标工程，再执行原生放置。",
         )
 
 

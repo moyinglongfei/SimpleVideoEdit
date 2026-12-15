@@ -4,8 +4,8 @@ from pydantic import ValidationError
 
 from exceptions import PremiereError
 from exceptions.premiere_tools import EFFECT_CATALOG_FAILURES, ELEMENT_FAILURES
-from model.effect import (
-    AddClipEffectArgs, AddKeyframesArgs, AddTransitionArgs, PremiereEffects, ReadEffectParametersArgs, ReadEffectsArgs,
+from model.pr_effect import (
+    AddClipEffectArgs, AddKeyframesArgs, AddTransitionArgs, PremiereEffects, PrReadEffectParametersArgs, PrReadEffectsArgs,
 )
 from service.pr.adapters.index import element_target, evaluate, execute_element
 from service.pr.adapters.pymiere.connection import current_batch_edit
@@ -17,7 +17,7 @@ from utils.file_names import file_type
 from .repository import store_effects
 
 
-def read_effects(_: ReadEffectsArgs) -> dict:
+def pr_read_effects(_: PrReadEffectsArgs) -> dict:
     """读取 Premiere 的效果目录，并在两份清单都通过校验后入库。"""
     result = evaluate(EFFECTS_SCRIPT, {}, "premiere_version", EFFECT_CATALOG_FAILURES, timeout=(1, 10))
     try:
@@ -34,7 +34,7 @@ def read_effects(_: ReadEffectsArgs) -> dict:
     }
 
 
-def read_effect_parameters(args: ReadEffectParametersArgs) -> dict:
+def pr_read_effect_parameters(args: PrReadEffectParametersArgs) -> dict:
     """读取当前片段的实际效果参数及关键帧，并同步工程版本。"""
     target = element_target(args, args.clip_id, track_type=args.track_type, allow_internal=True)
     result = execute_element("effect_parameters", {**args.model_dump(), **target}, "components")
@@ -79,7 +79,7 @@ def add_transition(args: AddTransitionArgs) -> dict:
     return result if result.get("mutation_error") else autosave_project(left, result)
 
 
-def add_keyframes(args: AddKeyframesArgs) -> dict:
+def pr_add_keyframes(args: AddKeyframesArgs) -> dict:
     """为片段的效果或图形图层参数写入关键帧并自动保存。"""
     target = element_target(args, args.clip_id, track_type=args.track_type, allow_internal=True)
     result = execute_element("keyframes", {**args.model_dump(), **target}, "clip_id")

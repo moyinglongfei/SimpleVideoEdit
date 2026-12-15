@@ -4,11 +4,11 @@ from pydantic import Field, model_validator
 
 from utils.time import FRAME_RATES
 
-from .ae_layer import NonnegativeSeconds, PlaceLayerArgs
-from .ae_project import CompId, ReadProjectArgs, SwitchCompositionArgs
+from .layer import NonnegativeSeconds, PlaceLayerArgs
+from .ae_project import CompId, AeReadProjectArgs, SwitchCompositionArgs
 
 
-class CreateCompositionArgs(ReadProjectArgs):
+class CreateCompositionArgs(AeReadProjectArgs):
     comp_name: str = Field(pattern=r"\S", description="新合成的名称。")
     width: int = Field(default=1920, ge=4, le=30000)
     height: int = Field(default=1080, ge=4, le=30000)
@@ -43,7 +43,7 @@ class PrecomposeLayersArgs(SwitchCompositionArgs):
         return self
 
 
-class CaptureFrameArgs(ReadProjectArgs):
+class AeCaptureFrameArgs(AeReadProjectArgs):
     comp_id: CompId | None = Field(default=None, description="可选。核对当前活动合成。")
     time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
                                       description="从合成起点算起的秒数。省略时使用播放头位置。")
@@ -52,7 +52,7 @@ class CaptureFrameArgs(ReadProjectArgs):
     )
 
     @model_validator(mode="after")
-    def choose_times(self) -> "CaptureFrameArgs":
+    def choose_times(self) -> "AeCaptureFrameArgs":
         if self.time_seconds is not None and self.times_seconds is not None:
             raise ValueError("请在 time_seconds 和 times_seconds 中选择一项。")
         return self

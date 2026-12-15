@@ -15,7 +15,7 @@ class ProjectEditArgs(ProjectArgs):
     pass
 
 
-class CreateProjectArgs(BaseModel):
+class PrCreateProjectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     project_name: str | None = Field(default=None, pattern=r"\S", description="工程名。默认生成 projects/工程名/工程名.prproj。")
@@ -23,14 +23,14 @@ class CreateProjectArgs(BaseModel):
     switch_workspace: bool = Field(default=False, description="保存并登记后，将当前工作间切换到新工程。")
 
     @model_validator(mode="after")
-    def choose_destination(self) -> "CreateProjectArgs":
+    def choose_destination(self) -> "PrCreateProjectArgs":
         """校验工程名和目标路径恰好提供一项。"""
         if (self.project_name is None) == (self.project_path is None):
             raise ValueError("请提供 project_name 或 project_path 中的一项。")
         return self
 
 
-class ReadProjectArgs(ProjectArgs):
+class PrReadProjectArgs(ProjectArgs):
     project_path: str | None = Field(default=None, pattern=r"\S", description="可选。用于核对当前工作间关联的 .prproj 绝对路径。")
     full_context: bool = Field(default=False, description="需要重新取得完整工程上下文时设为 true。")
 
@@ -50,6 +50,15 @@ class SwitchProjectArgs(BaseModel):
 
 class SaveProjectArgs(ProjectEditArgs):
     pass
+
+
+class ExportSequenceArgs(ProjectArgs):
+    sequence_id: str | None = Field(default=None, pattern=r"\S", description="目标序列 ID，省略时导出活动序列。")
+    output_path: str = Field(pattern=r"\S", description="输出文件绝对路径，扩展名须与预设匹配，目标须尚未存在。")
+    preset_path: str = Field(pattern=r"\S", description="Adobe 导出预设的 .epr 文件绝对路径。")
+    export_range: Literal["entire", "in_to_out", "work_area"] = Field(
+        default="entire", description="导出整条序列、入点至出点或工作区域。",
+    )
 
 
 class OpenProjectArgs(ProjectArgs):
@@ -92,13 +101,14 @@ __all__ = [
     "AssetType",
     "BinName",
     "BinPath",
-    "CreateProjectArgs",
+    "PrCreateProjectArgs",
+    "ExportSequenceArgs",
     "OpenProjectArgs",
     "OrganizeAssetsArgs",
     "PremiereAppArgs",
     "ProjectArgs",
     "ProjectEditArgs",
-    "ReadProjectArgs",
+    "PrReadProjectArgs",
     "RestartPremiereArgs",
     "SaveProjectArgs",
     "SwitchProjectArgs",

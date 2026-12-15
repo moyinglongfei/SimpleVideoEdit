@@ -22,4 +22,4 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
     return previous, scanned, 0.8
 
 
-observer = HostObserver("observe_premiere_project", "premiere", _observe)
+observer = HostObserver("observe_pr_project", "premiere", _observe)

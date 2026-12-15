@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from exceptions.premiere_tools import ELEMENT_FAILURES
-from model.element import ElementTargetArgs
+from model.pr_element import ElementTargetArgs
 from tools.runtime.operation_log import record_project_path
 
 from .connection import current_batch_edit, evaluate

@@ -49,7 +49,7 @@ async def submit_download_cookies(request_id: UUID, request: Request) -> dict:
     try:
         args, scoped = accept_cookie_file(request_id, bytes(data))
         operation_queue.submit(
-            "premiere_download_media", lambda: retry_with_cookies(request_id, args, scoped),
+            "download_media", lambda: retry_with_cookies(request_id, args, scoped),
             lane="local", source="download_login",
         )
     except PremiereError as error:

@@ -9,17 +9,29 @@ const isAE = computed(() => props.host === 'ae')
 const data = ref(null)
 const error = ref('')
 const revisions = ref([])
+const scriptEditor = ref(null)
+let scriptSaveGeneration = 0
 
 watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
   data.value = null
   error.value = ''
   revisions.value = []
+  scriptEditor.value = null
   const controller = new AbortController()
   const catalog = host === 'ae' ? '/api/ae/projects' : '/api/projects'
   const path = id ? `${catalog}/${encodeURIComponent(id)}` : catalog
   let timer
+  let refreshing = false
+  let refreshAgain = false
 
   async function refresh() {
+    clearTimeout(timer)
+    if (refreshing) {
+      refreshAgain = true
+      return
+    }
+    refreshing = true
+    const generation = scriptSaveGeneration
     try {
       const response = await fetch(path, { signal: controller.signal, cache: 'no-store' })
       if (response.status === 404) {
@@ -30,6 +42,7 @@ watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
       if (!response.ok) throw new Error('Project request failed')
       const result = await response.json()
       if (controller.signal.aborted) return
+      if (generation !== scriptSaveGeneration && data.value?.scripts) result.scripts = data.value.scripts
       data.value = result
       const after = revisions.value.at(-1)?.edit_version ?? 0
       const version = host === 'ae' ? result.edit_version : result.project?.edit_version
@@ -44,13 +57,24 @@ watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
     } catch {
       if (!controller.signal.aborted) error.value = '暂时无法读取项目数据。'
     } finally {
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 2000)
+      refreshing = false
+      if (!controller.signal.aborted) {
+        if (refreshAgain) {
+          refreshAgain = false
+          refresh()
+        } else {
+          timer = setTimeout(refresh, 2000)
+        }
+      }
     }
   }
 
+  const events = id ? new EventSource('/api/script-events') : null
+  events?.addEventListener('scripts', refresh)
   refresh()
   onCleanup(() => {
     controller.abort()
+    events?.close()
     clearTimeout(timer)
   })
 }, { immediate: true })
@@ -99,6 +123,50 @@ const materialName = (id) => materialPaths.value.get(id)?.split(/[\\/]/).at(-1) 
 const activeScriptId = computed(() => isAE.value ? data.value?.script_id : data.value?.project?.script_id)
 const range = (start, end) => start == null || end == null ? '—' : `${number(start)}–${number(end)} 秒`
 const ticksPerSecond = 254016000000
+const audioAssets = computed(() => (data.value?.elements ?? []).filter((element) => element.kind === 'audio'))
+const otherAssets = computed(() => (data.value?.elements ?? []).filter((element) => element.kind !== 'audio'))
+
+function editScriptItem(item) {
+  const original = {
+    text: item.text,
+    type: item.type,
+    duration_seconds: Number(BigInt(item.end_ticks) - BigInt(item.start_ticks)) / ticksPerSecond,
+    audio_element_ids: [...item.audio_element_ids],
+    other_element_ids: [...item.other_element_ids],
+  }
+  scriptEditor.value = { id: item.script_item_id, original, draft: { ...original }, saving: false, error: '' }
+}
+
+async function saveScriptItem() {
+  const editor = scriptEditor.value
+  if (!editor || editor.saving) return
+  editor.error = ''
+  const changes = Object.fromEntries(Object.entries(editor.draft).filter(([key, value]) =>
+    JSON.stringify(value) !== JSON.stringify(editor.original[key])))
+  if (!Object.keys(changes).length) {
+    scriptEditor.value = null
+    return
+  }
+  editor.saving = true
+  const path = `/api/scripts/${props.host}/${encodeURIComponent(props.projectId)}/items/${encodeURIComponent(editor.id)}`
+  try {
+    const response = await fetch(path, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
+    })
+    const result = await response.json()
+    if (scriptEditor.value !== editor) return
+    if (!response.ok) throw new Error(result.detail?.message ?? '请检查脚本内容、素材和持续时间。')
+    const { script_item_id: _itemId, ...script } = result
+    scriptSaveGeneration++
+    data.value.scripts = data.value.scripts.map((item) => item.script_id === script.script_id ? script : item)
+    scriptEditor.value = null
+  } catch (error) {
+    editor.error = error.message || '暂时无法保存脚本。'
+  } finally {
+    editor.saving = false
+  }
+}
+
 const tickRange = (start, end) => start != null && end != null && Number(start) >= 0 && Number(end) > Number(start)
   ? range(Number(start) / ticksPerSecond, Number(end) / ticksPerSecond)
   : null
@@ -151,9 +219,10 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
           <h3>{{ chapter.name }}</h3>
           <div class="table-scroll">
             <table>
-              <thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">内容</th><th scope="col">引用素材</th></tr></thead>
+              <thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">内容</th><th scope="col">引用素材</th><th scope="col">操作</th></tr></thead>
               <tbody>
-                <tr v-for="item in chapter.items" :key="item.script_item_id">
+                <template v-for="item in chapter.items" :key="item.script_item_id">
+                <tr>
                   <td class="script-time">
                     {{ range(item.start_seconds, item.end_seconds) }}
                     <small>持续 {{ number(item.end_seconds - item.start_seconds, ' 秒') }}</small>
@@ -175,7 +244,31 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
                     </template>
                     <span v-if="!item.audio_element_ids.length && !item.other_element_ids.length">—</span>
                   </td>
+                  <td><button type="button" :disabled="!!scriptEditor" @click="editScriptItem(item)">编辑</button></td>
                 </tr>
+                <tr v-if="scriptEditor?.id === item.script_item_id">
+                  <td colspan="5">
+                    <form class="script-editor" @submit.prevent="saveScriptItem">
+                      <fieldset :disabled="scriptEditor.saving">
+                        <label>内容<textarea v-model="scriptEditor.draft.text" rows="3" required /></label>
+                        <label>类型<input v-model="scriptEditor.draft.type" required /></label>
+                        <label>持续秒数<input v-model.number="scriptEditor.draft.duration_seconds" type="number" min="0" step="any" required /></label>
+                        <label>音频素材<select v-model="scriptEditor.draft.audio_element_ids" multiple>
+                          <option v-for="asset in audioAssets" :key="asset.element_id" :value="asset.element_id">{{ materialName(asset.element_id) }}</option>
+                        </select></label>
+                        <label>其他素材<select v-model="scriptEditor.draft.other_element_ids" multiple>
+                          <option v-for="asset in otherAssets" :key="asset.element_id" :value="asset.element_id">{{ materialName(asset.element_id) }}</option>
+                        </select></label>
+                        <div class="script-editor-actions">
+                          <button type="submit">{{ scriptEditor.saving ? '保存中…' : '保存' }}</button>
+                          <button type="button" @click="scriptEditor = null">取消</button>
+                        </div>
+                      </fieldset>
+                      <p v-if="scriptEditor.error" role="alert">{{ scriptEditor.error }}</p>
+                    </form>
+                  </td>
+                </tr>
+                </template>
               </tbody>
             </table>
           </div>
@@ -413,5 +506,9 @@ small { display: block; }
 .script-chapter h3 { margin: 0 0 0.25rem; font-size: 1rem; }
 .script-time { white-space: nowrap; }
 .script-text { min-width: 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.script-editor fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.75rem; border: 0; padding: 0; }
+.script-editor label { display: grid; align-content: start; gap: 0.25rem; }
+.script-editor label:first-child, .script-editor-actions { grid-column: 1 / -1; }
+.script-editor-actions { display: flex; gap: 0.5rem; }
 pre { background: #f6f7fa; border-radius: 0.35rem; padding: 0.75rem; white-space: pre-wrap; }
 </style>

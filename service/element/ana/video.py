@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from exceptions import PremiereError
-from model.element import AnalyzeMediaArgs
+from model.pr_element import AnalyzeMediaArgs
 from utils.media_cache import media_cache_directory
 
 from .audio import _read_audio_analysis

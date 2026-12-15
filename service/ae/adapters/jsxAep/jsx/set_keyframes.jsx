@@ -11,6 +11,7 @@ return projectOperation(function () {
             enabledRemap = true;
         }
         property = targetProperty(layer, args.property_path);
+        if (args.shape_path_only) requireBezierPath(property);
         if (property.propertyType !== PropertyType.PROPERTY || !property.canVaryOverTime ||
                 (property.isSeparationLeader && property.dimensionsSeparated)) failProject("ae_property_not_keyframable");
         if (property.canSetExpression && property.expressionEnabled) failProject("ae_property_expression_active");
@@ -74,6 +75,9 @@ return projectOperation(function () {
         throw error;
     } finally {
         app.endUndoGroup();
+    }
+    if (args.shape_path_only) {
+        return saveLayerResult(project, comp, {layer_id: layer.id, path_property: result, action: "edit_path"});
     }
     return saveLayerResult(project, comp, {layer_id: layer.id, keyframe_property: result, action: "ae_add_keyframes"});
 

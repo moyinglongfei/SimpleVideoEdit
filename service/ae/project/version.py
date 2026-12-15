@@ -3,9 +3,9 @@ from collections.abc import Callable
 from core.workspace import require_workspace_project_id
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
-from model.ae_project import ReadProjectArgs, UpdateProjectArgs
+from model.ae_project import AeReadProjectArgs, UpdateProjectArgs
 
-from .crud import _error, activate_project, native_revision_guard, read_project
+from .crud import _error, ae_activate_project, native_revision_guard, ae_read_project
 
 
 def _conflict(project: dict, expected: int) -> AfterEffectsError:
@@ -16,10 +16,10 @@ def _conflict(project: dict, expected: int) -> AfterEffectsError:
 
 
 def execute_edit(
-    execute: Callable[[ReadProjectArgs], dict], args: ReadProjectArgs, *, expected_version: int | None,
+    execute: Callable[[AeReadProjectArgs], dict], args: AeReadProjectArgs, *, expected_version: int | None,
     include_changes: bool,
 ) -> dict:
-    current = activate_project(args)
+    current = ae_activate_project(args)
     project_id = current.get("project_id")
     if project_id is None:
         if expected_version is None and isinstance(args, UpdateProjectArgs) and args.save_as is not None:
@@ -48,4 +48,4 @@ def execute_edit(
         return result
     finally:
         native_revision_guard.reset(token)
-    raise _conflict(read_project(ReadProjectArgs(project_path=current["project_path"])), expected_version)
+    raise _conflict(ae_read_project(AeReadProjectArgs(project_path=current["project_path"])), expected_version)

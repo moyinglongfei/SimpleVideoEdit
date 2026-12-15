@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -10,6 +10,10 @@ Opacity = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 Vector = Annotated[list[Finite], Field(min_length=2, max_length=3)]
 NonnegativeSeconds = Annotated[float, Field(ge=0, le=10800, allow_inf_nan=False)]
 PositiveSeconds = Annotated[float, Field(gt=0, le=10800, allow_inf_nan=False)]
+PropertyPath = Annotated[list[Annotated[int, Field(ge=1)] | Annotated[str, Field(pattern=r"\S")]],
+                         Field(min_length=1, max_length=32)]
+PathPoint = Annotated[list[Finite], Field(min_length=2, max_length=2)]
+TrackMatteType = Literal["alpha", "alpha_inverted", "luma", "luma_inverted"]
 
 
 def _valid_stretch(value: float) -> float:
@@ -50,7 +54,7 @@ class MoveLayerArgs(CopyLayerArgs):
     @model_validator(mode="after")
     def check_target(self) -> "MoveLayerArgs":
         if self.target_comp_id == self.comp_id:
-            raise ValueError("目标合成须与源合成不同，合成内调整顺序时用 ae_update_layer。")
+            raise ValueError("目标合成须与源合成不同，合成内调整顺序时用 update_layer。")
         return self
 
 
@@ -73,11 +77,16 @@ class UpdateLayerArgs(LayerArgs):
     start_time_seconds: LayerTime | None = Field(default=None, description="素材起点在合成时间中的位置。")
     stretch_percent: Annotated[float, Field(ge=-9900, le=9900, allow_inf_nan=False), AfterValidator(_valid_stretch)] | None = None
     enabled: bool | None = None
+    three_d_layer: bool | None = Field(default=None, description="开启或关闭支持此开关的图层的三维模式。转回二维会移除 AE 的三维专属属性及其动画。")
     audio_enabled: bool | None = None
     locked: bool | None = None
     solo: bool | None = None
     shy: bool | None = None
     parent_layer_id: CompId | None = Field(default=None, description="同一合成内的父图层 ID，显式传 null 时解除父子关系。")
+    blending_mode: str | None = Field(default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$",
+                                     description="AE 混合模式，例如 normal、multiply、screen 或 soft_light。")
+    track_matte_layer_id: CompId | None = Field(default=None, description="同一合成内的轨道遮罩图层 ID。显式传 null 时解除遮罩。")
+    track_matte_type: TrackMatteType | None = Field(default=None, description="遮罩类型。省略时保留原类型，首次设置使用 alpha。")
     text: str | None = Field(default=None, description="原生文字层的新文字内容。")
     transform: LayerTransformArgs | None = None
 
@@ -86,4 +95,59 @@ class UpdateLayerArgs(LayerArgs):
         if self.in_point_seconds is not None and self.out_point_seconds is not None:
             if self.out_point_seconds <= self.in_point_seconds:
                 raise ValueError("出点必须晚于入点。")
+        if "track_matte_layer_id" in self.model_fields_set and self.track_matte_layer_id is None and self.track_matte_type is not None:
+            raise ValueError("解除遮罩时无需指定遮罩类型。")
+        return self
+
+
+class BezierPath(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    vertices: list[PathPoint] = Field(min_length=2, description="图层自身坐标系中的 [x, y] 顶点。")
+    in_tangents: list[PathPoint] | None = Field(default=None, description="每个顶点的相对入切线，省略时为直线。")
+    out_tangents: list[PathPoint] | None = Field(default=None, description="每个顶点的相对出切线，省略时为直线。")
+    closed: bool = True
+
+    @model_validator(mode="after")
+    def check_tangents(self) -> "BezierPath":
+        for tangents in (self.in_tangents, self.out_tangents):
+            if tangents is not None and len(tangents) != len(self.vertices):
+                raise ValueError("切线数量必须与顶点数量一致。")
+        if self.in_tangents is None:
+            self.in_tangents = [[0, 0] for _ in self.vertices]
+        if self.out_tangents is None:
+            self.out_tangents = [[0, 0] for _ in self.vertices]
+        return self
+
+
+class PlaceMaskArgs(LayerArgs):
+    path: BezierPath
+    name: str | None = Field(default=None, pattern=r"\S")
+    mask_mode: Literal["none", "add", "subtract", "intersect", "lighten", "darken", "difference"] = "add"
+    inverted: bool = False
+
+
+class PathKeyframe(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    time_seconds: NonnegativeSeconds
+    value: BezierPath
+    interpolation: Literal["linear", "hold", "bezier"] | None = None
+
+
+class EditPathArgs(LayerArgs):
+    property_path: PropertyPath = Field(description="蒙版路径或贝塞尔形状路径的完整属性路径。")
+    path: BezierPath | None = None
+    keyframes: list[PathKeyframe] | None = Field(default=None, min_length=1, max_length=500)
+    replace_existing: bool = False
+
+    @model_validator(mode="after")
+    def check_edit(self) -> "EditPathArgs":
+        if (self.path is None) == (self.keyframes is None):
+            raise ValueError("请提供 path 或 keyframes 中的一项。")
+        if self.keyframes is None and self.replace_existing:
+            raise ValueError("replace_existing 仅用于关键帧。")
+        times = [frame.time_seconds for frame in self.keyframes or []]
+        if any(b - a <= 1e-6 for a, b in zip(times, times[1:])):
+            raise ValueError("关键帧必须按时间严格递增，并且不能重叠。")
         return self

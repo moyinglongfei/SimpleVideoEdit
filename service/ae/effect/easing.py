@@ -36,7 +36,7 @@ def resolve_ease(name: str) -> dict:
     if key not in _PRESETS and f"{key}.out" in _PRESETS:
         key = f"{key}.out"
     if key not in _PRESETS:
-        raise AfterEffectsError("ae_unknown_ease", 422, "未知缓动预设，请用 ae_list_eases 查询。", details={"ease": name})
+        raise AfterEffectsError("ae_unknown_ease", 422, "未知缓动预设，请用 list_eases 查询。", details={"ease": name})
     curve = _PRESETS[key]
     if curve is None:
         return {"interpolation": key}

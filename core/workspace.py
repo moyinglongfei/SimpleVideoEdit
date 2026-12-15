@@ -5,6 +5,8 @@ from database.repositories import workspaces
 from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
 from model.workspace import ProjectType, WorkspaceProject
 
+from .script_events import notify_scripts_changed
+
 
 _lock = Lock()
 _current_workspace: Workspace | None = None
@@ -35,7 +37,8 @@ def create_workspace(pr_project_id: str | None = None, ae_project_id: str | None
     with _lock:
         workspace = workspaces.create_workspace(pr_project_id, ae_project_id)
         _current_workspace = workspace
-        return workspace
+    notify_scripts_changed()
+    return workspace
 
 
 def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> Workspace | None:
@@ -45,7 +48,9 @@ def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> 
         workspace = workspaces.update_workspace_projects(workspace_id, projects)
         if workspace is not None:
             _current_workspace = workspace
-        return workspace
+    if workspace is not None:
+        notify_scripts_changed()
+    return workspace
 
 
 def bind_current_workspace_project(project_id: str, *, project_type: ProjectType = "pr") -> Workspace:
@@ -60,7 +65,9 @@ def bind_current_workspace_project(project_id: str, *, project_type: ProjectType
             if updated is None:
                 raise WorkspaceProjectNotFound("找不到当前工作间。")
             _current_workspace = updated
-        return _current_workspace
+        workspace = _current_workspace
+    notify_scripts_changed()
+    return workspace
 
 
 def restore_workspace() -> None:
@@ -68,3 +75,4 @@ def restore_workspace() -> None:
     global _current_workspace
     with _lock:
         _current_workspace = workspaces.get_active_workspace()
+    notify_scripts_changed()

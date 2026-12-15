@@ -4,7 +4,7 @@ from urllib.parse import unquote
 from uuid import UUID, uuid4
 
 from exceptions import PremiereError
-from model.element import DownloadMediaArgs
+from model.pr_element import DownloadMediaArgs
 from utils.file_names import file_type
 from utils.media_cache import media_cache_directory
 from tools.runtime.operation_log import log_tool_result, record_operation
@@ -76,7 +76,7 @@ def retry_with_cookies(
     request_id: UUID, args: DownloadMediaArgs, contents: bytes, *, youtube_browser_cookies: bool = False,
 ) -> None:
     """用临时 Cookie 文件重试，日志仅记录请求和下载结果。"""
-    with record_operation("premiere_download_media") as operation:
+    with record_operation("download_media") as operation:
         operation.arguments = {"request_id": str(request_id), "kind": args.kind, "cookie_retry": True}
         try:
             with temporary_cookie_file(contents) as cookie_file:

@@ -1,22 +1,50 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
+from core.script_events import script_events
 from core.workspace import require_workspace_project_id
 from database.connection import DatabaseError
-from database.repositories import ae_effects, ae_projects
+from database.repositories import ae_effects, ae_projects, scripts
 from exceptions import PremiereError
+from model.script import ScriptItemPatch
+from model.workspace import ProjectType
 from service.pr.effect import list_effects
-from service.pr.project import changes_since, get_project_details, list_projects
+from service.pr.project import changes_since, get_project_details, pr_list_projects
+from service.script.crud import patch_project_item
 
 
 router = APIRouter()
 
 
+@router.get("/api/workspace/scripts")
+def current_workspace_scripts() -> dict:
+    try:
+        return scripts.workspace_scripts()
+    except (OSError, DatabaseError) as error:
+        raise HTTPException(503, "暂时无法读取工作间脚本。") from error
+
+
+@router.get("/api/script-events")
+async def watch_scripts() -> StreamingResponse:
+    return StreamingResponse(script_events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.patch("/api/scripts/{project_type}/{project_id}/items/{script_item_id}")
+def patch_script_item(project_type: ProjectType, project_id: str, script_item_id: str, patch: ScriptItemPatch) -> dict:
+    try:
+        return patch_project_item(project_id, script_item_id, patch, project_type=project_type)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
+    except (OSError, DatabaseError) as error:
+        raise HTTPException(503, "暂时无法保存脚本条目。") from error
+
+
 @router.get("/api/projects")
 def projects() -> list[dict[str, Any]]:
     try:
-        return list_projects()
+        return pr_list_projects()
     except (OSError, DatabaseError) as error:
         raise HTTPException(503, "暂时无法读取项目列表。") from error
 

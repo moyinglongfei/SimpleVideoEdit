@@ -5,11 +5,11 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .clip import EffectClipArgs
-from .element import ElementTargetArgs, Position
+from .pr_element import ElementTargetArgs, Position
 from .pr_project import ProjectEditArgs
 
 
-class ReadEffectsArgs(BaseModel):
+class PrReadEffectsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
@@ -24,7 +24,7 @@ class PremiereEffects(BaseModel):
     video_transitions: list[EffectName]
 
 
-class ReadEffectParametersArgs(EffectClipArgs):
+class PrReadEffectParametersArgs(EffectClipArgs):
     component_index: int | None = Field(default=None, ge=0, description="可选。只读取指定的组件编号，从 0 开始。")
     effect_name: str | None = Field(default=None, pattern=r"\S", description="可选。按效果显示名称或内部名称筛选。")
 
@@ -50,7 +50,7 @@ class AddTransitionArgs(ElementTargetArgs, ProjectEditArgs):
         return self
 
 
-class Keyframe(BaseModel):
+class PrKeyframe(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
     time_seconds: float = Field(ge=0, description="从序列起点计时的秒数，自动对齐至最近一帧。")
@@ -65,7 +65,7 @@ class AddKeyframesArgs(EffectClipArgs, ProjectEditArgs):
     property: Literal["position", "scale_percent", "rotation_degrees", "opacity_percent"] | None = Field(
         default=None, description="视频内置属性的兼容简写，与组件、参数编号二选一。",
     )
-    keyframes: list[Keyframe] = Field(min_length=1, description="要添加或更新的关键帧。同一帧只传一个值。")
+    keyframes: list[PrKeyframe] = Field(min_length=1, description="要添加或更新的关键帧。同一帧只传一个值。")
 
     @model_validator(mode="after")
     def check_values(self) -> "AddKeyframesArgs":
@@ -95,8 +95,8 @@ __all__ = [
     "AddKeyframesArgs",
     "AddTransitionArgs",
     "EffectName",
-    "Keyframe",
+    "PrKeyframe",
     "PremiereEffects",
-    "ReadEffectParametersArgs",
-    "ReadEffectsArgs",
+    "PrReadEffectParametersArgs",
+    "PrReadEffectsArgs",
 ]

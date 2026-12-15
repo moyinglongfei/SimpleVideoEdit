@@ -3,7 +3,7 @@ from pathlib import Path
 from database.repositories import ae_effects
 from exceptions import AfterEffectsError
 from model.ae_effect import (
-    AddEffectArgs, ApplyPresetArgs, EffectArgs, ReadEffectParametersArgs, ReadEffectsArgs, ReadKeyframePropertiesArgs,
+    AddEffectArgs, ApplyPresetArgs, EffectArgs, AeReadEffectParametersArgs, AeReadEffectsArgs, ReadKeyframePropertiesArgs,
     ReadPresetsArgs, SetKeyframesArgs, UpdateEffectArgs,
 )
 
@@ -17,7 +17,7 @@ _WRITE_JSX = read_script("property_write.jsx")
 _PROJECT_FIELDS = {"project_id", "project_path", "comp_id"}
 
 
-def read_effects(args: ReadEffectsArgs) -> dict:
+def ae_read_effects(args: AeReadEffectsArgs) -> dict:
     """同步 AE 已安装效果，或读取 SQLite 目录。"""
     result = {}
     if not args.cached:
@@ -35,13 +35,13 @@ def read_effects(args: ReadEffectsArgs) -> dict:
     return {**result, "effects": ae_effects.list_effects(args.query)}
 
 
-def _edit_effect(operation: str, args: AddEffectArgs | EffectArgs | ReadEffectParametersArgs) -> dict:
+def _edit_effect(operation: str, args: AddEffectArgs | EffectArgs | AeReadEffectParametersArgs) -> dict:
     values = args.model_dump(exclude=_PROJECT_FIELDS, exclude_none=True)
     return _run_layer_operation("edit_effect", args, {**values, "operation": operation}, mutating=operation != "read",
                                 shared_script=_WRITE_JSX)
 
 
-def read_effect_parameters(args: ReadEffectParametersArgs) -> dict:
+def ae_read_effect_parameters(args: AeReadEffectParametersArgs) -> dict:
     return _edit_effect("read", args)
 
 
@@ -62,7 +62,7 @@ def read_keyframe_properties(args: ReadKeyframePropertiesArgs) -> dict:
     return _run_layer_operation("read_keyframe_properties", args, values, mutating=False)
 
 
-def add_keyframes(args: SetKeyframesArgs) -> dict:
+def ae_add_keyframes(args: SetKeyframesArgs) -> dict:
     """写入原生关键帧和插值，保存后同步工程版本。"""
     default = resolve_ease(args.ease) if args.ease is not None else None
     frames = []

@@ -2,18 +2,17 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, model_validator
 
-from .ae_layer import Finite, LayerArgs, NonnegativeSeconds
+from .layer import Finite, LayerArgs, NonnegativeSeconds, PropertyPath
 from .ae_project import AfterEffectsAppArgs
 
 PropertyIndex = Annotated[int, Field(ge=1)]
 PropertyName = Annotated[str, Field(pattern=r"\S")]
-PropertyPath = Annotated[list[PropertyIndex | PropertyName], Field(min_length=1, max_length=32)]
 PuppetPosition = Annotated[list[Finite], Field(min_length=2, max_length=2)]
 Influence = Annotated[float, Field(ge=0.1, le=100, allow_inf_nan=False)]
 ControlTime = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 
 
-class ReadEffectsArgs(AfterEffectsAppArgs):
+class AeReadEffectsArgs(AfterEffectsAppArgs):
     cached: bool = Field(default=False, description="读取 SQLite 中上次同步的效果目录。")
     query: str | None = None
 
@@ -52,7 +51,7 @@ class EffectArgs(LayerArgs):
     match_name: PropertyName | None = Field(default=None, description="可核对效果实例的匹配名。")
 
 
-class ReadEffectParametersArgs(LayerArgs):
+class AeReadEffectParametersArgs(LayerArgs):
     effect_index: PropertyIndex | None = Field(default=None, description="省略时读取图层上的全部效果。")
 
 
@@ -91,17 +90,17 @@ class CubicBezier(AfterEffectsAppArgs):
     y2: Finite
 
 
-class Keyframe(AfterEffectsAppArgs):
+class AeKeyframe(AfterEffectsAppArgs):
     time_seconds: NonnegativeSeconds = Field(description="从合成起点计时，保留小数秒。")
     value: JsonValue = Field(default=None, description="省略时使用现有值，只修改关键帧或插值手柄。")
-    ease: str | None = Field(default=None, description="出段预设，如 power2.out，见 ae_list_eases。")
+    ease: str | None = Field(default=None, description="出段预设，如 power2.out，见 list_eases。")
     curve: CubicBezier | None = Field(default=None, description="从本帧到下一提交帧的归一化 cubic Bézier 曲线。")
     in_ease: EaseHandle | None = None
     out_ease: EaseHandle | None = None
     interpolation: Literal["linear", "hold", "bezier"] | None = None
 
     @model_validator(mode="after")
-    def check_handles(self) -> "Keyframe":
+    def check_handles(self) -> "AeKeyframe":
         if self.ease is not None and self.curve is not None:
             raise ValueError("每段只能指定 ease 或 curve 中的一项。")
         if self.interpolation in {"linear", "hold"} and (self.in_ease is not None or self.out_ease is not None):
@@ -111,7 +110,7 @@ class Keyframe(AfterEffectsAppArgs):
 
 class SetKeyframesArgs(LayerArgs):
     property_path: PropertyPath = Field(description="从图层开始，完整的属性匹配名或 1-based 编号路径。")
-    keyframes: list[Keyframe] = Field(min_length=1, max_length=500)
+    keyframes: list[AeKeyframe] = Field(min_length=1, max_length=500)
     ease: str | None = Field(default=None, description="相邻提交帧的默认缓动预设，可由每帧的 ease 或 curve 覆盖。")
     enable_time_remap: bool = Field(default=False, description="目标为 ADBE Time Remapping 时按需启用时间重映射。")
     replace_existing: bool = Field(default=False, description="按本次数据重建目标属性的关键帧。")

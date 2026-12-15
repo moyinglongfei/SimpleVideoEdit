@@ -10,7 +10,7 @@ from database.connection import DatabaseError
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
 from exceptions.ae_project import AE_PROJECT_FAILURES
-from model.ae_project import CreateProjectArgs, ProjectFileArgs, ReadProjectArgs, UpdateProjectArgs
+from model.ae_project import AeCreateProjectArgs, ProjectFileArgs, AeReadProjectArgs, UpdateProjectArgs
 from tools.runtime.operation_log import record_project_path
 from utils.file_names import _valid_name
 
@@ -94,7 +94,7 @@ def _confirm_project(result: dict[str, Any], expected: Path | None) -> Path | No
     return path
 
 
-def _target_path(args: ReadProjectArgs) -> Path | None:
+def _target_path(args: AeReadProjectArgs) -> Path | None:
     if args.project_id is not None:
         try:
             path = ae_projects.get_project_path(args.project_id)
@@ -106,7 +106,7 @@ def _target_path(args: ReadProjectArgs) -> Path | None:
     return _project_path(args.project_path) if args.project_path is not None else None
 
 
-def workspace_project_args[T: ReadProjectArgs](args: T) -> T:
+def workspace_project_args[T: AeReadProjectArgs](args: T) -> T:
     project_id = require_workspace_project_id(args.project_id, project_type="ae")
     target = args.model_copy(update={"project_id": project_id, "project_path": None})
     if args.project_path is not None and _target_path(args) != _target_path(target):
@@ -166,7 +166,7 @@ def _save_switched_project(result: dict[str, Any], path: Path, *, action: str | 
     return _save_snapshot(result, path, action=action)
 
 
-def create_project(args: CreateProjectArgs) -> dict[str, Any]:
+def ae_create_project(args: AeCreateProjectArgs) -> dict[str, Any]:
     """创建并保存一个新的 AE 工程。"""
     name = args.project_name
     if name is not None and not _valid_name(name):
@@ -188,7 +188,7 @@ def create_project(args: CreateProjectArgs) -> dict[str, Any]:
         raise
 
 
-def read_project(args: ReadProjectArgs) -> dict[str, Any]:
+def ae_read_project(args: AeReadProjectArgs) -> dict[str, Any]:
     """读取合成、图层和素材目录，或按 ID 查询最近登记的工程快照。"""
     if args.project_id is not None:
         try:
@@ -205,7 +205,7 @@ def read_project(args: ReadProjectArgs) -> dict[str, Any]:
     return _save_snapshot(result, actual) if actual is not None else result
 
 
-def open_project(args: ProjectFileArgs) -> dict[str, Any]:
+def ae_open_project(args: ProjectFileArgs) -> dict[str, Any]:
     """打开指定的 .aep 文件并读取工程信息。"""
     path = _target_path(args) or _target_path(workspace_project_args(args))
     assert path is not None
@@ -216,29 +216,29 @@ def open_project(args: ProjectFileArgs) -> dict[str, Any]:
     return {**_save_switched_project(result, path), "opened": True}
 
 
-def activate_project(args: ReadProjectArgs) -> dict[str, Any]:
+def ae_activate_project(args: AeReadProjectArgs) -> dict[str, Any]:
     """读取选定工程的实时快照，必要时先切换到该工程。"""
     path = _target_path(args)
     if path is None:
-        return read_project(args)
+        return ae_read_project(args)
     try:
-        return read_project(ReadProjectArgs(project_path=str(path)))
+        return ae_read_project(AeReadProjectArgs(project_path=str(path)))
     except AfterEffectsError as error:
         if error.code not in {"ae_project_mismatch", "ae_no_project"}:
             raise
-    return open_project(ProjectFileArgs(project_path=str(path)))
+    return ae_open_project(ProjectFileArgs(project_path=str(path)))
 
 
-def ensure_project_open(args: ReadProjectArgs) -> None:
+def ensure_project_open(args: AeReadProjectArgs) -> None:
     path = _target_path(args)
     assert path is not None
     state = _call("watch_state", {}, timeout=2)
     active = state.get("project_path")
     if not isinstance(active, str) or normcase(active) != normcase(str(path)):
-        open_project(ProjectFileArgs(project_path=str(path)))
+        ae_open_project(ProjectFileArgs(project_path=str(path)))
 
 
-def close_project(args: ReadProjectArgs) -> dict[str, Any]:
+def ae_close_project(args: AeReadProjectArgs) -> dict[str, Any]:
     """保存并关闭当前工程，保留 AE 进程。"""
     path = _target_path(args)
     recovery_path = PROJECTS_DIR.resolve() / f"AE-Recovery-{uuid4().hex}.aep"
@@ -261,7 +261,7 @@ def close_project(args: ReadProjectArgs) -> dict[str, Any]:
     return result
 
 
-def save_project(args: ReadProjectArgs) -> dict[str, Any]:
+def ae_save_project(args: AeReadProjectArgs) -> dict[str, Any]:
     """立即保存工作间的 AE 工程，并同步保存时间和工程快照。"""
     path = _target_path(args)
     result = _call("save_project", {"project_path": str(path) if path else None}, timeout=30)
@@ -286,7 +286,7 @@ def update_project(args: UpdateProjectArgs) -> dict[str, Any]:
         actual = _confirm_project(result, destination or current)
         if result.get("saved") is not True or actual is None or not actual.is_file():
             raise _error("ae_project_save_failed")
-        return _save_snapshot(result, actual, action="ae_update_project")
+        return _save_snapshot(result, actual, action="update_project")
     except AfterEffectsError as error:
         if destination is not None and created_directory and error.code != "ae_bridge_timeout":
             with suppress(OSError):
@@ -322,7 +322,7 @@ def delete_project(args: ProjectFileArgs) -> dict[str, Any]:
     return {"deleted": True, "project_id": project_id, "project_path": str(path), "deleted_path": str(deleted)}
 
 
-def list_projects() -> list[dict[str, Any]]:
+def ae_list_projects() -> list[dict[str, Any]]:
     """列出 SQLite 中已登记的 AE 工程。"""
     try:
         return ae_projects.list_projects()

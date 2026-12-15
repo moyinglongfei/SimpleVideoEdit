@@ -15,7 +15,7 @@ return projectOperation(function () {
     }
     requireLayerEditing(project);
     if (layer.locked) failProject("ae_layer_locked");
-    var result = {layer_id: layer.id, action: "ae_" + operation + "_effect"};
+    var result = {layer_id: layer.id, action: operation + "_effect"};
     app.beginUndoGroup("SimpleVideoEdit - Effect");
     try {
         if (operation === "add") {

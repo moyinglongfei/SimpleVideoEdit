@@ -74,9 +74,9 @@ async def submit_batch_task(inputs: BatchTaskArgs, request: Request) -> dict[str
     arguments = inputs.model_dump(exclude_none=True)
     include_changes = request.headers.get("x-include-project-changes") == "1"
     job = _submit_tool_operation(
-        "premiere_batch_adjust", arguments,
+        "batch_adjust", arguments,
         lambda: run_batch_task(task_id, lambda progress: _run_tool(
-            "premiere_batch_adjust", arguments, include_changes=include_changes, progress=progress,
+            "batch_adjust", arguments, include_changes=include_changes, progress=progress,
         )), operation_id=task_id,
     )
     return create_batch_task(task_id, len(inputs.calls), job.order)

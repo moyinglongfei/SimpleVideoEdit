@@ -1,6 +1,6 @@
 from database.connection import DatabaseError
-from database.repositories.effects import list_effects as list_effects
-from database.repositories.effects import replace_effects
+from database.repositories.pr_effects import list_effects as list_effects
+from database.repositories.pr_effects import replace_effects
 from exceptions import PremiereError
 from exceptions.premiere_tools import EFFECT_CATALOG_FAILURES
 

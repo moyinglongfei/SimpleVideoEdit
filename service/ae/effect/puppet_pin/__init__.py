@@ -41,16 +41,22 @@ def apply_puppet_pins(args: ApplyPuppetPinsArgs) -> dict:
     expansion = max(4, ceil(max(right - left, bottom - top) * 3 / 1920))
     padding = max(8, expansion * 1.5)
     bounds = (left - padding, top - padding, right + padding, bottom + padding)
+    # Keep both FFX normalization bases equivalent when AE changes Puppet engines.
+    side = max(width, height)
+    offset_x, offset_y = (side - width) // 2, (side - height) // 2
+    binding_positions = [(x + offset_x, y + offset_y) for x, y in args.positions]
+    binding_bounds = (bounds[0] + offset_x, bounds[1] + offset_y, bounds[2] + offset_x, bounds[3] + offset_y)
 
     template = Path(__file__).with_name(f"puppet_{args.pin_count:02d}.ffx")
     with TemporaryDirectory(
         dir=media_cache_directory("puppet"), prefix="preset-", ignore_cleanup_errors=True,
     ) as directory:
         path = Path(directory) / template.name
-        build_preset(template, path, (width, height), [(x, y) for x, y in args.positions], bounds)
+        build_preset(template, path, (side, side), binding_positions, binding_bounds)
         return _run_layer_operation("apply_puppet_pins", args, {
             "layer_id": args.layer_id, "preset_path": str(path), "positions": args.positions,
             "width": width, "height": height, "expansion": expansion, "mesh_bounds": bounds,
+            "binding_size": side, "binding_offset": [offset_x, offset_y],
         }, shared_script=_PUPPET_JSX)
 
 

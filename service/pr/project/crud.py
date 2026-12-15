@@ -9,7 +9,7 @@ from exceptions.premiere_tools import (
     ORGANIZE_ASSETS_FAILURES, READ_PROJECT_FAILURES, READ_PROJECT_PATH_MISMATCH, SAVE_PROJECT_FAILURES,
     SWITCH_PROJECT_FAILURES,
 )
-from model.pr_project import CreateProjectArgs, OrganizeAssetsArgs, ReadProjectArgs, SaveProjectArgs, SwitchProjectArgs
+from model.pr_project import PrCreateProjectArgs, OrganizeAssetsArgs, PrReadProjectArgs, SaveProjectArgs, SwitchProjectArgs
 from service.pr.adapters.index import evaluate, get_active_project, get_workspace_project, run_observation
 from service.pr.adapters.pymiere.connection import current_batch_edit
 from service.pr.adapters.pymiere.premiere import (
@@ -28,7 +28,7 @@ DEFAULT_BINS = {
 }
 
 
-def _project_destination(args: CreateProjectArgs) -> Path:
+def _project_destination(args: PrCreateProjectArgs) -> Path:
     """计算并校验 projects 下新工程的绝对路径。"""
     if args.project_name is not None:
         name = args.project_name
@@ -46,7 +46,7 @@ def _project_destination(args: CreateProjectArgs) -> Path:
     return target
 
 
-def create_project(args: CreateProjectArgs) -> dict[str, str | bool]:
+def pr_create_project(args: PrCreateProjectArgs) -> dict[str, str | bool]:
     """新建工程工具主入口。创建独立目录和 PR 工程。"""
     project = _project_destination(args)
     try:
@@ -96,7 +96,7 @@ def refresh_project(target: dict, *, include_clip_sources: bool = False) -> dict
     return current
 
 
-def read_project(args: ReadProjectArgs) -> dict:
+def pr_read_project(args: PrReadProjectArgs) -> dict:
     """读取工程工具主入口。核对目标并返回实时工程和版本。"""
     requested_path: Path | None = None
     if args.project_path is not None:
@@ -135,7 +135,7 @@ def _save(project: dict[str, str], *, manual: bool = False) -> dict:
     )
 
 
-def save_project(args: SaveProjectArgs) -> dict:
+def pr_save_project(args: SaveProjectArgs) -> dict:
     """手动保存工具主入口。核对当前工程并立即保存。"""
     batch = current_batch_edit()
     if batch is not None:
@@ -157,7 +157,7 @@ def autosave_project(project: dict[str, str], result: dict) -> dict:
     return {**result, "saved": True}
 
 
-def activate_project(project_path: str | Path, project_id: str | None = None) -> dict[str, str]:
+def pr_activate_project(project_path: str | Path, project_id: str | None = None) -> dict[str, str]:
     """激活工程，核对 Premiere 实际返回的路径与 ID。"""
     path = Path(project_path).resolve()
     if path.suffix.lower() != ".prproj":
@@ -183,8 +183,8 @@ def switch_project(args: SwitchProjectArgs) -> dict:
     else:
         assert args.project_path is not None
         path = Path(args.project_path)
-    target = activate_project(path, args.project_id)
-    return read_project(ReadProjectArgs(project_id=target["project_id"], project_path=target["project_path"]))
+    target = pr_activate_project(path, args.project_id)
+    return pr_read_project(PrReadProjectArgs(project_id=target["project_id"], project_path=target["project_path"]))
 
 
 def _plan(args: OrganizeAssetsArgs, items: dict) -> list[dict]:

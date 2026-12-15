@@ -48,7 +48,7 @@ function layerPropertyRoots(layer) {
         }
     }
     var named = ["ADBE Transform Group", "ADBE Marker", "ADBE Time Remapping", "ADBE Audio Group", "ADBE Text Properties",
-        "ADBE Root Vectors Group", "ADBE Material Options Group", "ADBE Geometry Options Group", "ADBE Camera Options Group",
+        "ADBE Mask Parade", "ADBE Root Vectors Group", "ADBE Material Options Group", "ADBE Geometry Options Group", "ADBE Camera Options Group",
         "ADBE Light Options Group", "ADBE Layer Styles", "ADBE MTrackers", "ADBE Data Group", "ADBE Layer Overrides"];
     for (var j = 0; j < named.length; j++) {
         if (seen[named[j]]) continue;

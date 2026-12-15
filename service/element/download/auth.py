@@ -5,7 +5,7 @@ from time import monotonic, time
 from uuid import UUID, uuid4
 
 from exceptions import PremiereError
-from model.element import DownloadMediaArgs
+from model.pr_element import DownloadMediaArgs
 
 _REQUEST_TTL = 30 * 60
 _MAX_REQUESTS = 32

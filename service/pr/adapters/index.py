@@ -9,7 +9,7 @@ from xml.etree.ElementTree import ParseError, iterparse
 from zlib import error as DecompressionError
 
 from exceptions import PremiereError
-from model.element import ElementTargetArgs
+from model.pr_element import ElementTargetArgs
 
 from .pymiere import connection, elements
 from .pymiere.connection import run_observation

@@ -1,4 +1,4 @@
-# 工程素材箱表 `project_bins`
+# 工程素材箱表 `bin`
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
@@ -9,9 +9,9 @@
 
 主键为 `(project_id, bin_id)`。素材箱层级对应 Premiere 项目面板中的位置。
 
-素材通过 `project_elements.pr_project_bins_json` 记录各 PR 工程里的素材箱 ID 列表。当前工程对应空数组时，该素材已关联工程，尚未分配素材箱。
+素材通过 `element.pr_project_bins_json` 记录各 PR 工程里的素材箱 ID 列表。当前工程对应空数组时，该素材已关联工程，尚未分配素材箱。
 
-# AE 工程文件夹表 `project_folder`
+# AE 工程文件夹表 `folder`
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
@@ -22,4 +22,4 @@
 
 主键为 `(project_id, folder_id)`。实时读取 AE 工程时同步文件夹，工程详情通过 `folders` 返回树结构所需的父子 ID。删除 AE 工程记录时同时清理它的文件夹。
 
-素材在各工程的文件夹 ID 列表记录在 `project_elements.ae_projects`。同一文件导入到同一工程的多个文件夹时，素材记录汇总这些 ID。工程对应空数组时表示关联了该工程，当前没有文件夹 ID。详见[素材元素表](project_catalog.md#素材元素表-project_elements)。
+素材在各工程的文件夹 ID 列表记录在 `element.ae_projects`。同一文件导入到同一工程的多个文件夹时，素材记录汇总这些 ID。工程对应空数组时表示关联了该工程，当前没有文件夹 ID。详见[素材元素表](project_catalog.md#素材元素表-element)。

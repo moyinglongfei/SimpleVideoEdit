@@ -1,12 +1,12 @@
 from exceptions import AfterEffectsError
-from model.ae_project import AfterEffectsAppArgs, ReadProjectArgs, StartAfterEffectsArgs
+from model.ae_project import AfterEffectsAppArgs, AeReadProjectArgs, StartAfterEffectsArgs
 
 from ..adapters.jsxAep.process import after_effects_pid, launch_after_effects, wait_for_bridge, wait_for_exit
-from .crud import _call, close_project
+from .crud import _call, ae_close_project
 from .observer import observer
 
 
-def start_app(args: StartAfterEffectsArgs) -> dict:
+def ae_start_app(args: StartAfterEffectsArgs) -> dict:
     """启动 AE，并分别报告进程和 AE Link 的状态。"""
     pid = after_effects_pid()
     already_running = pid is not None
@@ -19,13 +19,13 @@ def start_app(args: StartAfterEffectsArgs) -> dict:
     return {"running": True, "pid": pid, "bridge_ready": ready, "already_running": already_running}
 
 
-def quit_app(_: AfterEffectsAppArgs) -> dict:
+def ae_quit_app(_: AfterEffectsAppArgs) -> dict:
     """保存并关闭当前工程，再发出正常退出指令并确认进程已退出。"""
     pid = after_effects_pid()
     if pid is None:
         observer.set_pid(None)
         return {"running": False, "exited": True, "already_stopped": True}
-    project = close_project(ReadProjectArgs())
+    project = ae_close_project(AeReadProjectArgs())
     if after_effects_pid() != pid:
         raise AfterEffectsError("ae_process_changed", 409, "保存后 After Effects 进程已变化，请核对当前应用状态。")
     try:

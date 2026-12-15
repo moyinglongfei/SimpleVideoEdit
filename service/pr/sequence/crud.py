@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from exceptions import PremiereError
 from exceptions.premiere_tools import CAPTURE_FRAME_FAILURES, CREATE_SEQUENCE_FAILURES, SWITCH_SEQUENCE_FAILURES
-from model.sequence import CaptureFrameArgs, CreateSequenceArgs, SwitchSequenceArgs
+from model.sequence import PrCaptureFrameArgs, CreateSequenceArgs, SwitchSequenceArgs
 from service.pr.project import autosave_project
 from service.pr.adapters.index import evaluate, get_workspace_project
 from service.pr.adapters.pymiere.premiere import CAPTURE_FRAME_SCRIPT, CREATE_SEQUENCE_SCRIPT, SWITCH_SEQUENCE_SCRIPT
@@ -78,7 +78,7 @@ def switch_sequence(args: SwitchSequenceArgs) -> dict:
     )
 
 
-def capture_frame(args: CaptureFrameArgs) -> dict:
+def pr_capture_frame(args: PrCaptureFrameArgs) -> dict:
     """导出活动序列的指定画面，多帧时合成一张带时间标签的图。"""
     project = get_workspace_project(args.project_id)
     times = args.times_seconds if args.times_seconds is not None else [args.time_seconds]

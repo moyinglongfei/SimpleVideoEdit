@@ -8,7 +8,7 @@ return projectOperation(function () {
     if (end <= start) failProject("ae_layer_range_invalid");
 
     var selected = comp.selectedLayers, time = comp.time, name = original.name;
-    var duplicate, nested, wrapper, result, replaced = false;
+    var duplicate, nested, square, wrapper, result, replaced = false;
     app.beginUndoGroup("SimpleVideoEdit - Puppet Pins");
     try {
         duplicate = original.duplicate();
@@ -28,15 +28,33 @@ return projectOperation(function () {
         inner.name = name;
         inner.enabled = true;
         inner.solo = false;
+        if (original.hasAudio) {
+            inner.audioEnabled = true;
+        }
+        var offset = args.binding_offset, side = args.binding_size;
+        if (comp.width !== side || comp.height !== side) {
+            nested.name = name + " - Source";
+            square = project.items.addComp(name, side, side, nested.pixelAspect, nested.duration, nested.frameRate);
+            square.parentFolder = comp.parentFolder;
+            var framed = square.layers.add(nested), center = [comp.width / 2, comp.height / 2];
+            framed.startTime = 0;
+            setLayerRange(framed, 0, nested.duration);
+            var frameCenter = [center[0] + offset[0], center[1] + offset[1]];
+            var framedTransform = framed.property("ADBE Transform Group");
+            framedTransform.property("ADBE Anchor Point").setValue(center);
+            framedTransform.property("ADBE Position").setValue(frameCenter);
+            wrapper.replaceSource(square, false);
+            var wrapperTransform = wrapper.property("ADBE Transform Group");
+            wrapperTransform.property("ADBE Anchor Point").setValue(frameCenter);
+            wrapperTransform.property("ADBE Position").setValue(center);
+        }
+        if (wrapper.width !== side || wrapper.height !== side) failProject("ae_puppet_binding_failed");
         wrapper.name = name;
         wrapper.enabled = original.enabled;
         wrapper.solo = original.solo;
         wrapper.shy = original.shy;
         wrapper.label = original.label;
-        if (original.hasAudio) {
-            inner.audioEnabled = true;
-            wrapper.audioEnabled = original.audioEnabled;
-        }
+        if (original.hasAudio) wrapper.audioEnabled = original.audioEnabled;
         setLayerRange(wrapper, start, end);
         wrapper.moveBefore(original);
 
@@ -46,18 +64,21 @@ return projectOperation(function () {
         }
         comp.time = puppetBindTime(comp, original);
         wrapper.applyPreset(preset);
-        result = puppetResult(wrapper, args.positions, args.expansion);
+        result = puppetResult(wrapper, args.positions, args.expansion, offset);
         result.layer_id = wrapper.id;
         result.source_layer_id = inner.id;
+        result.source_comp_id = nested.id;
         result.replaced_layer_id = original.id;
-        result.precomposition_id = nested.id;
+        result.precomposition_id = (square || nested).id;
         result.mesh_bounds = args.mesh_bounds;
+        result.binding_offset = offset;
         original.remove();
         replaced = true;
     } finally {
         try {
             if (!replaced) {
                 if (wrapper) wrapper.remove();
+                if (square) square.remove();
                 if (nested) nested.remove();
                 else if (duplicate) duplicate.remove();
             }
@@ -75,7 +96,7 @@ return projectOperation(function () {
     return saveLayerResult(project, comp, result);
 });
 
-function puppetResult(layer, positions, expansion) {
+function puppetResult(layer, positions, expansion, offset) {
     var effect = layer.property("ADBE Effect Parade").property("ADBE FreePin3");
     if (!effect) failProject("ae_puppet_binding_failed");
     var meshes = effect.property("ADBE FreePin3 ARAP Group").property("ADBE FreePin3 Mesh Group");
@@ -89,12 +110,15 @@ function puppetResult(layer, positions, expansion) {
     }
     for (var i = 1; i <= pins.numProperties; i++) {
         var pin = pins.property(i), point = pin.property("ADBE FreePin3 PosPin Position");
-        var desired = layer.compPointToSource(positions[i - 1]), value = point.value;
+        var position = positions[i - 1], value = point.value;
+        var desired = [position[0] + offset[0], position[1] + offset[1]];
+        var actualPosition = layer.sourcePointToComp(value);
         if (pin.property("ADBE FreePin3 PosPin Type").value !== 1
-            || Math.abs(value[0] - desired[0]) > 0.05 || Math.abs(value[1] - desired[1]) > 0.05) {
+            || Math.abs(value[0] - desired[0]) > 0.05 || Math.abs(value[1] - desired[1]) > 0.05
+            || Math.abs(actualPosition[0] - position[0]) > 0.05 || Math.abs(actualPosition[1] - position[1]) > 0.05) {
             failProject("ae_puppet_binding_failed");
         }
-        actual.push({name: pin.name, position: layer.sourcePointToComp(value), precomposition_position: value,
+        actual.push({name: pin.name, position: actualPosition, precomposition_position: value,
             property_path: ["ADBE Effect Parade", effect.propertyIndex, "ADBE FreePin3 ARAP Group",
                 "ADBE FreePin3 Mesh Group", 1, "ADBE FreePin3 PosPins", pin.propertyIndex, "ADBE FreePin3 PosPin Position"]});
     }

@@ -25,7 +25,7 @@
 | `edit_version` | `INTEGER NOT NULL DEFAULT 0` | 后端维护的 AE 工程编辑版本。 |
 | `snapshot_json` | `TEXT NOT NULL` | AE 工程状态、合成及其有序图层明细、项目面板文件夹及素材路径与位置。 |
 
-AE 项目面板的文件夹结构见[工程文件夹表](asset_catalog.md#ae-工程文件夹表-project_folder)，文件素材位置记录在[素材元素表](#素材元素表-project_elements)的 `ae_projects` 字段中。
+AE 项目面板的文件夹结构见[工程文件夹表](asset_catalog.md#ae-工程文件夹表-folder)，文件素材位置记录在[素材元素表](#素材元素表-element)的 `ae_projects` 字段中。
 
 # 脚本表 `scripts`
 
@@ -61,7 +61,7 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `audio_element_ids_json` | `TEXT NOT NULL` | 引用的工程音频素材 ID 数组。 |
 | `other_element_ids_json` | `TEXT NOT NULL` | 引用的其他工程素材 ID 数组。 |
 
-时间从零开始跨章节累加。修改时长时，更新该条及所有后续条目的时间。素材 ID 对应 `project_elements.element_id`，关联工程须与脚本所属工程一致。
+时间从零开始跨章节累加。修改时长时，更新该条及所有后续条目的时间。素材 ID 对应 `element.element_id`，关联工程须与脚本所属工程一致。
 
 # AE 工程版本表 `ae_project_revisions`
 
@@ -73,11 +73,11 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `created_at` | `TEXT NOT NULL` | 同步该版本的时间。 |
 | `changes_json` | `TEXT NOT NULL` | 字段的 `path`、`before` 和 `after`，合成、图层和文件夹以稳定 ID 定位。 |
 
-应用启动流程各自挂载 PR 和 AE 观察器。已手动打开应用时，也可调用对应的 `premiere_start_app` 或 `ae_start_app` 挂载。AE 仅在自己的队列空闲时读取 `Project.revision`，计数或工程变化时读快照，并以 3 秒为兜底扫描阈值。只切换活动合成或改变保存状态时，不生成编辑版本。编辑前先读取实时快照并核对当前版本，冲突返回版本之后的变更。直接调用 API 时传 `expected_version`，MCP 在连接内记录已送达的工程版本。
+应用启动流程各自挂载 PR 和 AE 观察器。已手动打开应用时，也可调用对应的 `pr_start_app` 或 `ae_start_app` 挂载。AE 仅在自己的队列空闲时读取 `Project.revision`，计数或工程变化时读快照，并以 3 秒为兜底扫描阈值。只切换活动合成或改变保存状态时，不生成编辑版本。编辑前先读取实时快照并核对当前版本，冲突返回版本之后的变更。直接调用 API 时传 `expected_version`，MCP 在连接内记录已送达的工程版本。
 
 版本增量可通过 `GET /api/ae/projects/{project_id}/changes?after_version=0` 查询。
 
-# After Effects 合成表 `ae_composition`
+# After Effects 合成表 `composition`
 
 主键为 `(project_id, comp_id)`。工程快照同步时一起写入合成目录，删除工程记录时同时清理其合成。
 
@@ -95,18 +95,18 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 
 工程快照中的 `active_comp_id` 指向最近一次读取或切换时的活动合成。
 
-`ae_read_project` 在合成的 `layers` 中返回同步到 `ae_layer` 的图层。
+`ae_read_project` 在合成的 `layers` 中返回同步到 `layer` 的图层。
 
-# After Effects 图层表 `ae_layer`
+# After Effects 图层表 `layer`
 
 主键为 `(project_id, comp_id, layer_id)`。读取实时工程和保存图层操作会同步这张表。删除合成时同时删除它的图层记录。
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
-| `project_id`、`comp_id` | `TEXT NOT NULL`、`INTEGER NOT NULL` | 所属工程和合成，共同关联 `ae_composition`。 |
+| `project_id`、`comp_id` | `TEXT NOT NULL`、`INTEGER NOT NULL` | 所属工程和合成，共同关联 `composition`。 |
 | `layer_id` | `INTEGER NOT NULL` | AE 的稳定 `Layer.id`，需要 AE 22.0 或更新。 |
 | `layer_index` | `INTEGER NOT NULL` | 合成图层顺序，顶部为 1，接口中名为 `index`。 |
-| `element_id` | `TEXT` | 来源素材或原生元素，关联 `project_elements.element_id`。媒体文件按路径共用元素，多次放置产生独立图层。 |
+| `element_id` | `TEXT` | 外部文件素材的 `element.element_id`，按文件路径共用。预合成、纯色、形状、文字等原生图层的值为空。 |
 | `parent_layer_id` | `INTEGER` | 同一合成内的父图层 ID。 |
 | `name`、`kind` | `TEXT NOT NULL` | AE 图层名称和类型。 |
 | `in_point_seconds`、`out_point_seconds` | `REAL NOT NULL` | 图层在合成时间上的生效区间，以秒表示。 |
@@ -118,13 +118,28 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `effects_json` | `TEXT NOT NULL` | 效果名称、匹配名、顺序和启用状态。 |
 | `edited_at`、`edit_version` | `TEXT NOT NULL`、`INTEGER` | 该行最近一次有变化的同步时间及对应的后端 AE 工程编辑版本。 |
 
-`ae_place_element` 用 `comp_id` 指定合成，`start_seconds` 决定放置时间，`duration_seconds` 可限制图层持续时间。视频和音频可用 `source_start_seconds` 从源素材中段开始。`ae_read_layer` 可读取单层或整组图层，`cached: true` 时按 `project_id` 查本地记录。
+`place_element` 用 `comp_id` 指定合成，`start_seconds` 决定放置时间，`duration_seconds` 可限制图层持续时间。视频和音频可用 `source_start_seconds` 从源素材中段开始。`read_layer` 可读取单层或整组图层，`cached: true` 时按 `project_id` 查本地记录。
 
-`ae_place_precomposition` 用 `source_comp_id` 指定已有合成，将它作为图层放到 `comp_id`。`ae_precompose_layers` 用 `layer_ids` 指定原合成中的图层，并用 `comp_name` 命名新预合成。保存时同步内外合成、图层和 `parent_comp_ids`。
+PSD 可用 `element.kind=image` 和 `element.import_mode=layered` 导入。AE 保留每个图层的尺寸，并将导入得到的合成作为预合成放进目标合成。返回 `precomposition_id` 与预合成详情。内部图层各自登记，共用同一文件路径的 `element_id`。
 
-`ae_copy_layer` 可传 `target_comp_id` 跨合成复制，省略时在原合成内复制。`ae_move_layer` 必须传另一个 `target_comp_id`，确认新图层后才删除源图层。两个工具都可传 `target_index` 调整目标图层顺序。移动会返回因源图层移除而解除父子关系的 `detached_child_layer_ids`。
+`place_precomposition` 用 `source_comp_id` 指定已有合成，将它作为图层放到 `comp_id`。`precompose_layers` 用 `layer_ids` 指定原合成中的图层，并用 `comp_name` 命名新预合成。保存时同步内外合成、图层和 `parent_comp_ids`。
 
-`ae_update_layer` 用 `parent_layer_id` 设置同一合成内的父图层，显式传 `null` 解除父子关系。AE 会按原生父子绑定规则补偿变换，父子循环会被拒绝。
+`copy_layer` 可传 `target_comp_id` 跨合成复制，省略时在原合成内复制。`move_layer` 必须传另一个 `target_comp_id`，确认新图层后才删除源图层。两个工具都可传 `target_index` 调整目标图层顺序。移动会返回因源图层移除而解除父子关系的 `detached_child_layer_ids`。
+
+`update_layer` 用 `parent_layer_id` 设置同一合成内的父图层，显式传 `null` 解除父子关系。AE 会按原生父子绑定规则补偿变换，父子循环会被拒绝。
+
+`update_layer` 用 `blending_mode` 设置混合模式。AE 23 或更新版本可传 `track_matte_layer_id` 和 `track_matte_type`，选择同一合成中的 Alpha、反向 Alpha、亮度或反向亮度遮罩。显式传 `track_matte_layer_id: null` 可解除。
+
+`place_mask` 在现有图层上创建原生蒙版，并返回 `property_path`。`edit_path` 用 `path` 改静态路径，或用 `keyframes` 按合成秒数写蒙版和贝塞尔形状路径。顶点用属性局部坐标，切线相对各自顶点。图层快照中的 `masks` 和 `shape_paths` 记录路径状态，动画关键帧记录在 `animation` 中。
+
+## AE 图层关系表 `layer_relationship`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `project_id`、`comp_id`、`layer_id` | `TEXT`、`INTEGER`、`INTEGER` | 拥有该关系的 AE 图层。 |
+| `relation_type` | `TEXT` | `parent` 表示父图层，`track_matte` 表示轨道遮罩。每种关系在同一图层上最多一条。 |
+| `target_layer_id` | `INTEGER` | 同一合成内的父图层或遮罩图层 ID。 |
+| `matte_type` | `TEXT` | 轨道遮罩的采样类型，父子关系时为空。 |
 
 # AE 效果目录表 `ae_effect`
 
@@ -135,19 +150,19 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `effect_version` | `TEXT` | 效果插件报告的版本。 |
 | `ae_version`、`synced_at` | `TEXT NOT NULL` | 读取目录的 AE 版本和时间。 |
 
-`ae_read_effects` 同步已安装效果，传 `cached: true` 时读取 SQLite。转场类效果沿用同一目录，通过 `ae_add_effect` 施加在目标图层。动画预设是能包含多个效果、关键帧和表达式的 `.ffx` 文件，可用 `ae_read_animation_presets` 查找，用 `ae_apply_animation_preset` 应用到指定图层。
+`ae_read_effects` 同步已安装效果，传 `cached: true` 时读取 SQLite。转场类效果沿用同一目录，通过 `add_effect` 施加在目标图层。动画预设是能包含多个效果、关键帧和表达式的 `.ffx` 文件，可用 `read_animation_presets` 查找，用 `apply_animation_preset` 应用到指定图层。
 
-`ae_read_effect_parameters` 返回图层上各效果实例的 `effect_index`、参数的完整 `property_path` 和相对于该效果的 `parameter_path`。`ae_update_effect` 用 `parameter_path` 写静态参数，也可切换效果开关。`ae_delete_effect` 按实例顺序删除效果，可传 `match_name` 核对目标。
+`ae_read_effect_parameters` 返回图层上各效果实例的 `effect_index`、参数的完整 `property_path` 和相对于该效果的 `parameter_path`。`update_effect` 用 `parameter_path` 写静态参数，也可切换效果开关。`delete_effect` 按实例顺序删除效果，可传 `match_name` 核对目标。
 
 ## AE 关键帧和缓动
 
-1. 用 `ae_read_keyframe_properties` 或 `ae_read_effect_parameters` 查询 AE 实际属性路径和关键帧。属性路径可混用匹配名和 1-based 编号，可定位变换、形状、蒙版、文字、效果参数和时间重映射。
+1. 用 `read_keyframe_properties` 或 `ae_read_effect_parameters` 查询 AE 实际属性路径和关键帧。属性路径可混用匹配名和 1-based 编号，可定位变换、形状、蒙版、文字、效果参数和时间重映射。
 2. 用 `ae_add_keyframes` 提交 `property_path` 和按合成秒数递增的 `keyframes`。默认保留其他关键帧，传 `replace_existing: true` 可以重建目标属性的关键帧。时间重映射使用 `['ADBE Time Remapping']`，按需传 `enable_time_remap: true`。
-3. 缓动可用 `ae_list_eases` 查询。内置 `linear`、`hold` 和 `ease`、`sine`、`power1–4`、`expo`、`circ` 的 `.in`、`.out`、`.inOut` 变体。命名缓动是 AE 原生 Bézier 近似。可在每一段传 `curve: {x1, y1, x2, y2}`，或在每帧直接传 `in_ease`、`out_ease` 的 `speed` 和 `influence`。
+3. 缓动可用 `list_eases` 查询。内置 `linear`、`hold` 和 `ease`、`sine`、`power1–4`、`expo`、`circ` 的 `.in`、`.out`、`.inOut` 变体。命名缓动是 AE 原生 Bézier 近似。可在每一段传 `curve: {x1, y1, x2, y2}`，或在每帧直接传 `in_ease`、`out_ease` 的 `speed` 和 `influence`。
 
 写入后回读 AE 实际关键帧。图层的 `animation` 明细记录时间、值、插值、缓动和空间切线，用于检测曲线编辑。表达式启用中的属性、AE 插件不公开的值，以及离散属性上不支持的插值，会给出对应错误。
 
-# 素材元素表 `project_elements`
+# 素材元素表 `element`
 
 主键为 `element_id`。同一规范化文件路径对应一行素材元素。
 
@@ -167,13 +182,13 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `registered_project_ids_json` | `TEXT NOT NULL DEFAULT '[]'` | 需要保留登记的 PR 工程 ID 的 JSON 数组。即使 Premiere 快照中没有该素材，后端仍保留它与这些工程的关联。 |
 | `created_at` | `TEXT NOT NULL` | 元素首次登记时间。 |
 
-同一文件在多个 PR 或 AE 工程中共用一个素材 ID。接口根据 `pr_project_bins_json` 返回 `pr_project_ids`、`bin_ids_by_project` 和兼容字段 `project_ids`，同时返回 `ae_projects` 对象及其工程 ID 列表 `ae_project_ids`。PR 工程详情另外返回当前工程的 `clip_ids`。AE 工程快照中，引用已登记文件的图层通过 `layers[].source.element_id` 关联素材。
+同一文件在多个 PR 或 AE 工程中共用一个素材 ID。接口根据 `pr_project_bins_json` 返回 `pr_project_ids`、`bin_ids_by_project` 和兼容字段 `project_ids`，同时返回 `ae_projects` 对象及其工程 ID 列表 `ae_project_ids`。PR 工程详情另外返回当前工程的 `clip_ids`。AE 只登记外部文件素材，引用这些文件的图层通过 `layers[].source.element_id` 关联素材。预合成图层通过 `source.comp_id` 指向合成。
 
-`premiere_register_element` 可按本地文件绝对路径登记，或用已有 `element_id` 更新。每次主动登记都须提供 `source` 和 `analyze`，并把当前 PR 工程加入 `registered_project_ids_json`。`premiere_analyze_audio` 首次把素材关联到当前 PR 工程时也会记录该工程。
+`register_element` 可按本地文件绝对路径登记，或用已有 `element_id` 更新。每次主动登记都须提供 `source` 和 `analyze`，并把当前 PR 工程加入 `registered_project_ids_json`。`analyze_audio` 首次把素材关联到当前 PR 工程时也会记录该工程。
 
-调用 `premiere_analyze_audio` 时可传 `element_id` 或 `media_path`。未登记的素材会加入当前工作间的工程素材目录。返回的 `analyze` 为描述文本，`analysis_data` 提供 `bpm`、`beat_times_seconds`、`onset_times_seconds`、`duration_seconds` 和 `sample_rate_hz`。节拍和起音时间点从原音频文件起点计时。默认直接返回已存记录，`force: true` 会重新计算并覆盖描述和数据。以前只做过节拍分析的素材也可用 `force: true` 补算起音。
+调用 `analyze_audio` 时可传 `element_id` 或 `media_path`。未登记的素材会加入当前工作间的工程素材目录。返回的 `analyze` 为描述文本，`analysis_data` 提供 `bpm`、`beat_times_seconds`、`onset_times_seconds`、`duration_seconds` 和 `sample_rate_hz`。节拍和起音时间点从原音频文件起点计时。默认直接返回已存记录，`force: true` 会重新计算并覆盖描述和数据。以前只做过节拍分析的素材也可用 `force: true` 补算起音。
 
-# 序列表 `project_sequences`
+# 序列表 `sequence`
 
 主键为 `(project_id, sequence_id)`。序列从 Premiere 读取后写入，同一工程中的空序列也会登记。
 
@@ -186,7 +201,7 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `timebase` | `TEXT` | 每帧的 ticks 数。 |
 | `settings_json` | `TEXT NOT NULL` | 序列设置，含可读取的序列入出点、工作区、时间码显示、采样率和声道设置。字段缺失表示本次读取未取得该值。 |
 
-# 片段表 `project_clips`
+# 片段表 `clip`
 
 主键为 `(project_id, sequence_id, clip_id)`。`(project_id, sequence_id)` 外键关联序列，`element_id` 外键关联素材元素。一段带源音频的视频可以登记多个实际片段，各有轨道、时间及编辑版本。
 
@@ -210,11 +225,11 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `edited_at` | `TEXT NOT NULL` | 该片段最近一次写入时间。 |
 | `edit_version` | `INTEGER NOT NULL` | 该片段最近一次写入所对应的工程版本。 |
 
-普通效果优先使用 Premiere 的内部名称，缺失时使用显示名称。转场的实例编号优先使用 Premiere 转场 ID，缺失时用快照键。序列快照的 `transitions` 中保留转场的基本时间范围和 `effect_ref`。普通效果参数和关键帧通过 `premiere_read_effect_parameters` 实时读取。
+普通效果优先使用 Premiere 的内部名称，缺失时使用显示名称。转场的实例编号优先使用 Premiere 转场 ID，缺失时用快照键。序列快照的 `transitions` 中保留转场的基本时间范围和 `effect_ref`。普通效果参数和关键帧通过 `pr_read_effect_parameters` 实时读取。
 
 `GET /api/project` 和 `GET /api/projects/{project_id}` 分别返回 `elements` 和 `clips`。放置工具执行后，后端根据真实 Premiere 快照，在同一事务中登记素材、片段和工程版本。
 
-# 版本记录表 `project_revisions`
+# 版本记录表 `pr_project_revisions`
 
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |

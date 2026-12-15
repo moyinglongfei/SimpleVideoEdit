@@ -67,12 +67,14 @@ function applyPlacement(layer, args, end, sourceStart) {
     if (layerId(layer) === null) failProject("ae_layer_id_unavailable");
 }
 
-function transformWrites(layer, edits) {
+function transformWrites(layer, edits, dimensions) {
     var writes = [];
     if (!edits) return writes;
     var group = layer.property("ADBE Transform Group");
-    var dimensions = layer instanceof CameraLayer || layer instanceof LightLayer ||
-        (layer instanceof AVLayer && layer.threeDLayer) ? 3 : 2;
+    if (dimensions == null) {
+        dimensions = layer instanceof CameraLayer || layer instanceof LightLayer ||
+            (isAVLayer(layer) && layer.threeDLayer) ? 3 : 2;
+    }
     var names = {anchor_point: "ADBE Anchor Point", position: "ADBE Position", scale_percent: "ADBE Scale",
         rotation_degrees: "ADBE Rotate Z", opacity_percent: "ADBE Opacity"};
     for (var field in names) {

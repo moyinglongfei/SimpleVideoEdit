@@ -105,6 +105,21 @@ READ_PROJECT_FAILURES = {
 }
 READ_PROJECT_PATH_MISMATCH = (409, "当前激活的工程与请求路径不一致。")
 
+EXPORT_SEQUENCE_FAILURES = {
+    "project_mismatch": READ_PROJECT_PATH_MISMATCH,
+    "no_sequence": (409, "当前 Premiere 工程没有活动序列。"),
+    "sequence_mismatch": (404, "在当前 Premiere 工程中找不到指定序列。"),
+    "export_output_invalid": (422, "请提供带扩展名的输出文件绝对路径，且上级目录已存在。"),
+    "export_output_exists": (409, "目标输出文件已存在，请使用新路径。"),
+    "export_output_failed": (500, "无法将 Premiere 导出文件写入目标位置。"),
+    "export_preset_invalid": (422, "请提供 Premiere 可读取的 .epr 预设绝对路径。"),
+    "export_preset_multifile": (422, "此预设生成多个文件，请使用单文件导出预设。"),
+    "export_extension_mismatch": (422, "输出文件扩展名与 .epr 预设不匹配。"),
+    "export_work_area_disabled": (422, "该序列尚未启用工作区域。"),
+    "export_in_out_invalid": (422, "请在序列中设置有效的入点和出点。"),
+    "sequence_export_failed": (502, "Premiere 未生成完整的序列导出文件。"),
+}
+
 EFFECT_CATALOG_FAILURES = {
     "effect_catalog_unavailable": (503, "当前 Premiere 的 QE 接口无法读取完整的效果目录。"),
     "effect_catalog_invalid": (502, "Premiere 返回的效果目录格式不完整。"),

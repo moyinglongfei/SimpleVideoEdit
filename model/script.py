@@ -47,9 +47,11 @@ class AECreateScriptArgs(CreateScriptArgs):
     project_id: RequiredText | None = Field(default=None, description="默认使用当前工作间的 AE 工程。传入时核对工程 ID。")
 
 
-class EditScriptItemArgs(ProjectArgs):
-    script_item_id: str = Field(pattern=r"\S", description="建脚本或读取工程返回的脚本条目 ID。")
+class ScriptItemPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
     text: str | None = Field(default=None, pattern=r"\S", description="新的文字或制作说明。")
+    type: RequiredText | None = Field(default=None, description="新的条目类型。")
     audio_element_ids: list[ElementId] | None = Field(default=None, description="替换音频素材列表。传空数组清空。")
     other_element_ids: list[ElementId] | None = Field(default=None, description="替换其他素材列表。传空数组清空。")
     duration_seconds: float | None = Field(
@@ -57,10 +59,15 @@ class EditScriptItemArgs(ProjectArgs):
     )
 
     @model_validator(mode="after")
-    def require_change(self) -> "EditScriptItemArgs":
-        if all(value is None for value in (self.text, self.audio_element_ids, self.other_element_ids, self.duration_seconds)):
+    def require_change(self) -> "ScriptItemPatch":
+        if all(value is None for value in (self.text, self.type, self.audio_element_ids, self.other_element_ids,
+                                           self.duration_seconds)):
             raise ValueError("请至少提供一项要修改的内容、素材或持续秒数。")
         return self
+
+
+class EditScriptItemArgs(ProjectArgs, ScriptItemPatch):
+    script_item_id: str = Field(pattern=r"\S", description="建脚本或读取工程返回的脚本条目 ID。")
 
 
 class AEEditScriptItemArgs(EditScriptItemArgs):

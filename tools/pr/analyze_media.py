@@ -1,7 +1,7 @@
-from model.element import AnalyzeMediaArgs
+from model.pr_element import AnalyzeMediaArgs
 from service.element import analyze_media
 
-NAME = "premiere_analyze_media"
+NAME = "analyze_media"
 DESCRIPTION = (
     "按本地路径自动分析图片、音频或视频。多张图片用 media_paths 返回编号拼图。"
     "音频返回节拍和起音点。视频分析要求能理解视频的多模态模型，可传 start_frame、end_frame 和 video_resolution。"

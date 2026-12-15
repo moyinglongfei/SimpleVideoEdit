@@ -22,7 +22,12 @@ LOGGED_ARGUMENTS = {
     "target_track", "left_clip_id", "right_clip_id", "duration_frames", "cut_frame", "cut_seconds", "keep", "speed",
     "kind", "start_frame", "end_frame", "video_resolution", "image_max_dimension", "image_quality", "analyze_audio", "request_id",
     "source_comp_id", "target_comp_id", "target_index", "layer_ids", "parent_layer_id",
-    "property_path", "ease", "effect_index", "match_name", "preset_path", "replace_existing",
+    "property_path", "ease", "effect_index", "match_name", "preset_path", "output_path", "export_range", "replace_existing",
+}
+_LAYER_EDIT_ARGUMENTS = {
+    "name", "index", "in_point_seconds", "out_point_seconds", "start_time_seconds", "stretch_percent",
+    "enabled", "three_d_layer", "audio_enabled", "locked", "solo", "shy", "parent_layer_id", "transform",
+    "blending_mode", "track_matte_layer_id", "track_matte_type",
 }
 
 
@@ -51,6 +56,8 @@ def record_project_path(project_path: Path) -> None:
 
 def log_tool_arguments(operation: Operation, inputs: BaseModel, expected_version: int | None) -> None:
     operation.arguments = inputs.model_dump(include=LOGGED_ARGUMENTS, exclude_none=True, mode="json")
+    if operation.action == "update_layer":
+        operation.arguments.update(inputs.model_dump(include=_LAYER_EDIT_ARGUMENTS, exclude_unset=True, mode="json"))
     if expected_version is not None:
         operation.arguments["expected_version"] = expected_version
 
@@ -73,7 +80,7 @@ def log_batch_steps(results: list[dict], skipped_count: int) -> None:
 
 def log_tool_result(operation: Operation, result: dict) -> None:
     """记录独立工具和批量子工具的同一套结果状态。"""
-    if operation.action == "premiere_download_media":
+    if operation.action == "download_media":
         for field in ("request_id", "attempts"):
             if field in result:
                 operation.arguments[field] = result[field]

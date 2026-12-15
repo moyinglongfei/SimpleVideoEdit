@@ -21,7 +21,7 @@ from mcp.types import (
 from pydantic import ValidationError
 
 from core.operations import OPERATION_ID_HEADER, OPERATION_ORDER_HEADER
-from model.element import NativePlacementArgs
+from model.pr_element import NativePlacementArgs
 from model.pr_project import ProjectEditArgs
 from model.tool import BatchTaskStatusArgs
 from tools.ae.capture_frame import NAME as _AE_CAPTURE_FRAME
@@ -31,14 +31,17 @@ from tools.pr.download_media import NAME as _DOWNLOAD_MEDIA
 from tools.pr.get_queue_status import NAME as _QUEUE_STATUS
 from tools.runtime.dispatch import AE_PROJECT_EDITS, AE_TOOLS, TOOLS, batch_needs_initial_version, tool_uses_premiere
 
-_BATCH = "premiere_batch_adjust"
-_BATCH_STATUS = "premiere_get_batch_status"
+from .script_context import SCRIPT_TOOL, ScriptContext
+
+_BATCH = "batch_adjust"
+_BATCH_STATUS = "get_batch_status"
 _FRAME_TOOLS = {_CAPTURE_FRAME, _AE_CAPTURE_FRAME}
-_PROJECT_OPEN_TOOLS = {"premiere_open_project", "premiere_switch_project"}
-_APP_LIFECYCLE_TOOLS = {"premiere_start_app", "premiere_quit_app", "premiere_restart_app"}
+_PROJECT_OPEN_TOOLS = {"pr_open_project", "switch_project"}
+_APP_LIFECYCLE_TOOLS = {"pr_start_app", "pr_quit_app", "restart_app"}
 _LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 _TERMINAL = {"completed", "failed"}
 _OPERATION_TIMEOUT = httpx.Timeout(None, connect=3, write=30, pool=5)
+_SCRIPT_WRITES = {"pr_create_script", "pr_edit_script_item", "ae_create_script", "ae_edit_script_item"}
 _logger = logging.getLogger(__name__)
 
 
@@ -74,6 +77,7 @@ def _changed_fields(revisions: list[dict[str, Any]]) -> dict[str, Any]:
 def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -> Server:
     """注册工具目录，并将调用交给现有的 FastAPI。"""
     watchers: set[asyncio.Task[None]] = set()
+    scripts = ScriptContext(backend)
     startup: asyncio.Task[None] | None = None
     ae_versions: dict[str, tuple[int, str]] = {}
     ae_context_id: str | None = None
@@ -117,7 +121,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             if name == "ae_quit_app" or (name == "ae_start_app" and not body.get("already_running")):
                 ae_context_id = None
                 ae_versions.clear()
-            elif name in {"ae_close_project", "ae_delete_project"}:
+            elif name in {"ae_close_project", "delete_project"}:
                 if ae_context_id == project_id or name == "ae_close_project":
                     ae_context_id = None
                 ae_versions.pop(project_id, None)
@@ -132,7 +136,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
 
     async def start_app() -> None:
         try:
-            response = await backend.post("api/tools/premiere_start_app/invoke", json={}, timeout=_OPERATION_TIMEOUT)
+            response = await backend.post("api/tools/pr_start_app/invoke", json={}, timeout=_OPERATION_TIMEOUT)
             response.raise_for_status()
             state = response.json()
         except (httpx.HTTPError, ValueError) as error:
@@ -144,12 +148,13 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
     @asynccontextmanager
     async def lifespan(_: Server):
         nonlocal startup
+        script_watcher = asyncio.create_task(scripts.watch(), name="workspace-script-updates")
         if start_premiere:
             startup = asyncio.create_task(start_app(), name="premiere-startup")
         try:
             yield
         finally:
-            running = (*watchers, startup) if startup is not None else tuple(watchers)
+            running = (script_watcher, *watchers, startup) if startup is not None else (script_watcher, *watchers)
             for watcher in running:
                 watcher.cancel()
             await asyncio.gather(*running, return_exceptions=True)
@@ -171,23 +176,47 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             Tool(name=name, description=("提交后台批量任务，返回任务 ID。" if name == _BATCH else "") + tool.DESCRIPTION,
                  input_schema=tool.INPUT_MODEL.model_json_schema(),
                  annotations=ToolAnnotations(read_only_hint=True)
-                 if name in {"premiere_read_project", "premiere_read_effect_parameters", "ae_read_project", "ae_list_projects", "ae_read_layer",
-                             "ae_read_effects", "ae_read_effect_parameters", "ae_read_keyframe_properties", "ae_list_eases", "ae_read_animation_presets",
+                 if name in {"pr_read_project", "pr_read_effect_parameters", "ae_read_project", "list_projects", "read_layer",
+                             "ae_read_effects", "ae_read_effect_parameters", "read_keyframe_properties", "list_eases", "read_animation_presets",
                              *_FRAME_TOOLS, _QUEUE_STATUS} else None)
             for name, tool in TOOLS.items()
         ]
         tools.append(Tool(name=_BATCH_STATUS, description="查询批量任务进度。任务结束时返回步骤结果和工程上下文。",
                           input_schema=BatchTaskStatusArgs.model_json_schema(),
                           annotations=ToolAnnotations(read_only_hint=True)))
+        tools.append(Tool(name=SCRIPT_TOOL, description="读取当前工作间 PR 和 AE 工程的最新脚本、章节和条目。",
+                          input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+                          annotations=ToolAnnotations(read_only_hint=True)))
         return ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         name, arguments = params.name, params.arguments or {}
-        if name not in TOOLS and name != _BATCH_STATUS:
+        if name not in TOOLS and name not in {_BATCH_STATUS, SCRIPT_TOOL}:
             return _result({"code": "tool_not_found", "message": "未注册的工具。"}, failed=True)
-        if name == _BATCH_STATUS:
-            return await batch_status(arguments)
-        return await execute_tool(name, arguments, ctx)
+        baseline = update = None
+        try:
+            baseline, update = await scripts.context_for_tool(full=name == SCRIPT_TOOL)
+        except (httpx.HTTPError, ValueError):
+            if name == SCRIPT_TOOL:
+                return _result({"code": "script_context_unavailable", "message": "暂时无法读取工作间脚本。"}, failed=True)
+        if name == SCRIPT_TOOL:
+            return _result({"script_context": update})
+        if update is not None and (
+            name in AE_PROJECT_EDITS | _SCRIPT_WRITES | {"export_sequence"}
+            or name == _BATCH and batch_needs_initial_version(arguments)
+            or name in TOOLS and issubclass(TOOLS[name].INPUT_MODEL, ProjectEditArgs)
+        ):
+            return _result({"code": "script_context_changed", "script_context": update,
+                            "message": "编辑尚未执行。请按最新脚本调整计划后重新提交。"}, failed=True)
+        result = await batch_status(arguments) if name == _BATCH_STATUS else await execute_tool(name, arguments, ctx)
+        payload = result.structured_content
+        if isinstance(payload, dict):
+            if name in _SCRIPT_WRITES and not result.is_error:
+                scripts.remember_write(baseline, payload, created=name.endswith("create_script"))
+            if update is not None:
+                return _result({**payload, "script_context": update}, failed=result.is_error,
+                               media=[item for item in result.content if isinstance(item, (ImageContent, ResourceLink))])
+        return result
 
     def accept_context_order(raw_order: str | None) -> bool:
         nonlocal context_order
@@ -289,7 +318,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                                             "message": "已读取工程目录，请用保存的序列信息规划原生放置。",
                                             "context": {"kind": "snapshot", "project": data}}, failed=True)
                         first_edit = True
-                        name = "premiere_read_project"
+                        name = "pr_read_project"
                         arguments = {"project_id": project_id, "full_context": True}
             if name == _BATCH:
                 headers["X-Include-Project-Changes"] = "1"
@@ -442,7 +471,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
         project_id = body.get("project_id")
         version = body.pop("edit_version", None)
         revisions = body.pop("project_changes", None)
-        if name == "premiere_read_project" or name in _PROJECT_OPEN_TOOLS:
+        if name == "pr_read_project" or name in _PROJECT_OPEN_TOOLS:
             if not isinstance(project_id, str) or not isinstance(version, int):
                 return _result({"code": "invalid_backend_response", "message": "后端未确认工程版本。"}, failed=True)
             sequence = body.get("active_sequence_id")
@@ -457,7 +486,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                 "kind": "snapshot", "project": body,
             } if use_snapshot else {"kind": "unchanged"}
             payload = {"project_id": project_id, "active_sequence_id": sequence, "context": context}
-            if name == "premiere_open_project":
+            if name == "pr_open_project":
                 payload["opened"] = True
             if workspace is not None:
                 payload["workspace"] = workspace
@@ -469,22 +498,22 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             body["context"] = _changed_fields(revisions)
             if update_context:
                 versions[project_id] = version
-                if name == "premiere_create_sequence" and body.get("sequence_id"):
+                if name == "create_sequence" and body.get("sequence_id"):
                     active_sequences[project_id] = body["sequence_id"]
                 elif name == _BATCH and body.get("active_sequence_id"):
                     active_sequences[project_id] = body["active_sequence_id"]
         sequence = body.get("active_sequence_id")
-        if update_context and name == "premiere_switch_sequence" and isinstance(project_id, str) and isinstance(sequence, str):
+        if update_context and name == "switch_sequence" and isinstance(project_id, str) and isinstance(sequence, str):
             active_sequences[project_id] = sequence
-        if update_context and name in _APP_LIFECYCLE_TOOLS and (name != "premiere_start_app" or not body.get("already_running")):
+        if update_context and name in _APP_LIFECYCLE_TOOLS and (name != "pr_start_app" or not body.get("already_running")):
             forget_premiere_context()
-        if update_context and name == "premiere_close_project" and isinstance(project_id, str):
+        if update_context and name == "pr_close_project" and isinstance(project_id, str):
             forget_premiere_context(project_id)
         media: list[ImageContent | ResourceLink] = []
         if name == _BATCH:
             for step in body.get("results", []):
                 result = step.get("result")
-                if (update_context and step.get("name") == "premiere_switch_sequence" and step.get("status") == "succeeded"
+                if (update_context and step.get("name") == "switch_sequence" and step.get("status") == "succeeded"
                         and isinstance(project_id, str) and isinstance(sequence, str)):
                     active_sequences[project_id] = sequence
                 if isinstance(result, dict):
@@ -492,9 +521,9 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                     step_name = step.get("name")
                     if step_name in {_CAPTURE_FRAME, _ANALYZE_MEDIA} and (preview := _media_content(result)) is not None:
                         media.append(preview)
-                    if update_context and step_name in _APP_LIFECYCLE_TOOLS and (step_name != "premiere_start_app" or not result.get("already_running")):
+                    if update_context and step_name in _APP_LIFECYCLE_TOOLS and (step_name != "pr_start_app" or not result.get("already_running")):
                         forget_premiere_context()
-                    if update_context and step_name == "premiere_close_project" and isinstance(result.get("project_id"), str):
+                    if update_context and step_name == "pr_close_project" and isinstance(result.get("project_id"), str):
                         forget_premiere_context(result["project_id"])
                 error = step.get("error")
                 if isinstance(error, dict) and error.get("code") == "version_conflict":
@@ -531,31 +560,46 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             "文字、纯色、矩形、椭圆和可原生绘制的部件优先在 AE 创建，用 AE 的关键帧、效果和预合成完成动画与合成。"
             "禁止用 FFmpeg、外部脚本或第三方工具制作动效、合成画面、烘焙动画或渲染阶段视频后再导入 AE 或 PR。"
             "用于分析的压缩视频和图片拼图只供模型查看，工程中使用原始素材。\n"
-            "Premiere 工具默认使用当前工作间的工程。调用 premiere_switch_project 切换工程，"
-            "可用 premiere_open_project 打开工程，premiere_close_project 保存并关闭工程。"
+            "Premiere 工具默认使用当前工作间的工程。调用 switch_project 切换工程，"
+            "可用 pr_open_project 打开工程，pr_close_project 保存并关闭工程。"
             "当前工作间独立关联一个 PR 工程和一个 AE 工程。AE 工具默认使用关联的 AE 工程。调用 ae_open_project 打开并切换关联，"
             "用 ae_close_project 保存并关闭工程，用 ae_start_app 或 ae_quit_app 启停应用。实时工程操作依赖 AE Link。"
-            "用 ae_list_projects 查已登记的 AE 工程，ae_read_project 传 project_id 可离线查看工程与素材。"
-            "在 AE 合成内用 ae_place_element 创建原生文字、形状或导入素材，用 ae_read_layer 查看稳定图层 ID。"
-            "用 ae_read_keyframe_properties 或 ae_read_effect_parameters 查实际属性路径，使用 ae_add_keyframes 在 AE 内制作关键帧。"
-            "用 ae_list_eases 查询缓动，用 ae_add_effect 添加原生效果，用 ae_precompose_layers 整理动效图层。"
+            "用 list_projects 查已登记的 AE 工程，ae_read_project 传 project_id 可离线查看工程与素材。"
+            "在 AE 合成内用 place_element 创建原生文字、形状或导入素材，用 read_layer 查看稳定图层 ID。"
+            "导入分层 PSD 时用 place_element 的 element.kind=image 和 import_mode=layered，编辑返回的预合成内各图层。"
+            "图层内裁切用 place_mask 创建蒙版。用其返回的 property_path 或 read_keyframe_properties 查到的路径调用 edit_path，"
+            "可设置静态蒙版、贝塞尔形状或路径关键帧。路径顶点使用属性局部坐标，切线相对顶点；变形时保持顶点顺序一致。"
+            "两个图层之间的裁切用 update_layer，传目标图层、同合成内的 track_matte_layer_id 和 track_matte_type。"
+            "图层阴影可用 update_layer 的 blending_mode，例如 multiply。"
+            "用 read_keyframe_properties 或 ae_read_effect_parameters 查实际属性路径，使用 ae_add_keyframes 在 AE 内制作关键帧。"
+            "用 list_eases 查询缓动，用 add_effect 添加原生效果，用 precompose_layers 整理动效图层。"
             "AE 首次编辑或检测到外部修改时会返回工程上下文，请根据返回内容重新规划后再提交。"
-            "调用 premiere_read_project 了解当前工程和活动序列，调用 premiere_switch_sequence 切换活动序列。"
-            "用 ae_capture_frame 检查动效和图层布局，用 premiere_capture_frame 检查剪辑后的画面。"
-            "涉及 PR 剪辑时，先读取工程上下文并查看 script_assets。找到素材后用 premiere_register_element 登记，"
+            "调用 pr_read_project 了解当前工程和活动序列，调用 switch_sequence 切换活动序列。"
+            "用 ae_capture_frame 检查动效和图层布局，用 pr_capture_frame 检查剪辑后的画面。"
+            "PR 成片可用 export_sequence 通过 Premiere 原生导出，传入 .epr 预设和输出路径。"
+            "涉及 PR 剪辑时，先读取工程上下文并查看 script_assets。找到素材后用 register_element 登记，"
             "填写实际发现位置 source 和自然语言分析 analyze，再通过返回的 element_id 在 PR 或 AE 中引用同一文件素材。"
-            "用 premiere_download_media 获取原始素材。用 premiere_analyze_media 生成仅供查看的预览和音频测量，"
+            "用 download_media 获取原始素材。用 analyze_media 生成仅供查看的预览和音频测量，"
             "再把预览交给支持视频的多模态理解工具。"
-            "为 PR 成片先用 premiere_create_script 登记脚本。以 AE 工程为制作主体时，用 ae_create_script。脚本工具默认写入工作间中对应的工程。"
-            "按脚本条目时间规划 AE 动效和 PR 剪辑。更新计划时调用对应工程的 premiere_edit_script_item 或 ae_edit_script_item，并采用返回的时间。"
-            "继续已有视频时，用 premiere_read_project 的 full_context 或 ae_read_project 取得工程关联的 script。"
+            "制作前为对应工程登记脚本。PR 成片用 pr_create_script，每个 AE 动效工程都用 ae_create_script 登记脚本。"
+            "简单动画或可复用的模块动画也要登记，一章一条即可，写清动画内容和持续秒数。已有脚本时沿用并按需更新。"
+            "AE 脚本的素材 ID 仅引用外部文件。预合成和原生图层在条目文字中描述。脚本工具默认写入工作间中对应的工程。"
+            "用 read_script_context 读取最新脚本。若客户端支持订阅，可订阅 simple-video-edit://workspace/scripts。"
+            "工具返回 script_context 时请采用最新脚本。收到 script_context_changed 时，该编辑尚未执行，请更新计划后再提交。"
+            "按脚本条目时间规划 AE 动效和 PR 剪辑。更新计划时调用对应工程的 pr_edit_script_item 或 ae_edit_script_item，并采用返回的时间。"
+            "继续已有视频时，用 pr_read_project 的 full_context 或 ae_read_project 取得工程关联的 script。"
             "如果编辑请求收到新的工程上下文，该编辑尚未执行，请先按返回的变化更新计划。"
-            "Premiere 操作按后端收到的顺序执行。可随时用 premiere_get_queue_status 查询待办和正在执行的任务。"
-            "批量调用返回任务 ID。用 premiere_get_batch_status 查询处理进度、最终结果和工程上下文。"
+            "Premiere 操作按后端收到的顺序执行。可随时用 get_queue_status 查询待办和正在执行的任务。"
+            "批量调用返回任务 ID。用 get_batch_status 查询处理进度、最终结果和工程上下文。"
         ),
         lifespan=lifespan,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
+        on_list_resources=scripts.list_resources,
+        on_read_resource=scripts.read_resource,
+        on_subscribe_resource=scripts.subscribe,
+        on_unsubscribe_resource=scripts.unsubscribe,
+        on_subscriptions_listen=scripts.listen,
         on_set_logging_level=set_logging_level,
     )
 

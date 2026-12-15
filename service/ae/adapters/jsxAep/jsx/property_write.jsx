@@ -4,6 +4,21 @@ function copyFields(target, data, fields) {
     }
 }
 
+function requireBezierPath(property) {
+    if (property.propertyType !== PropertyType.PROPERTY || valueType(property) !== "SHAPE"
+        || (property.matchName !== "ADBE Mask Shape" && property.matchName !== "ADBE Vector Shape")) {
+        failProject("ae_path_property_required");
+    }
+}
+
+function setShapeFields(shape, value) {
+    copyFields(shape, value, {closed: "closed", vertices: "vertices", in_tangents: "inTangents", out_tangents: "outTangents",
+        feather_seg_locs: "featherSegLocs", feather_rel_seg_locs: "featherRelSegLocs", feather_radii: "featherRadii",
+        feather_interps: "featherInterps", feather_types: "featherTypes", feather_tensions: "featherTensions",
+        feather_rel_corner_angles: "featherRelCornerAngles"});
+    return shape;
+}
+
 function nativePropertyValue(property, value, time) {
     var kind = valueType(property), data;
     if (kind === "TEXT_DOCUMENT") {
@@ -21,12 +36,7 @@ function nativePropertyValue(property, value, time) {
     }
     if (kind === "SHAPE") {
         if (!value || typeof value !== "object" || value instanceof Array) failProject("ae_property_value_invalid");
-        data = property.valueAtTime(time, true);
-        copyFields(data, value, {closed: "closed", vertices: "vertices", in_tangents: "inTangents", out_tangents: "outTangents",
-            feather_seg_locs: "featherSegLocs", feather_rel_seg_locs: "featherRelSegLocs", feather_radii: "featherRadii",
-            feather_interps: "featherInterps", feather_types: "featherTypes", feather_tensions: "featherTensions",
-            feather_rel_corner_angles: "featherRelCornerAngles"});
-        return data;
+        return setShapeFields(property.valueAtTime(time, true), value);
     }
     if (kind === "MARKER") {
         if (typeof value === "string") value = {comment: value};

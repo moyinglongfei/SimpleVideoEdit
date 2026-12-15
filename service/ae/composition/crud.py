@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from exceptions import AfterEffectsError
-from model.ae_composition import CaptureFrameArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
+from model.composition import AeCaptureFrameArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
 from tools.runtime.operation_log import record_project_path
 from utils.frame_preview import compose_frames, read_exported_frame
 from utils.time import FRAME_RATES
@@ -36,7 +36,7 @@ def create_composition(args: CreateCompositionArgs) -> dict:
     if rate is not None:
         values["frame_rate"] = rate[0] / rate[1]
     result = _call("create_composition", {**values, "project_path": str(path) if path else None}, timeout=30)
-    return _composition_result(result, path, action="ae_create_composition")
+    return _composition_result(result, path, action="create_composition")
 
 
 def switch_composition(args: SwitchCompositionArgs) -> dict:
@@ -57,7 +57,7 @@ def precompose_layers(args: PrecomposeLayersArgs) -> dict:
     return _run_layer_operation("precompose_layers", args, {"comp_name": args.comp_name, "layer_ids": args.layer_ids})
 
 
-def capture_frame(args: CaptureFrameArgs) -> dict:
+def ae_capture_frame(args: AeCaptureFrameArgs) -> dict:
     """抓取 AE 当前合成的原生渲染帧，多帧组合成一张时间标注图。"""
     path = _target_path(args)
     times = args.times_seconds if args.times_seconds is not None else [args.time_seconds]

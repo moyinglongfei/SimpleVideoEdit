@@ -24,9 +24,10 @@ def _validate_elements(connection: sqlite3.Connection, project_id: str, items: l
         return
     kinds = dict(connection.execute(f"""
         SELECT e.element_id, e.kind FROM json_each(?) AS requested
-        JOIN project_elements AS e ON e.element_id=requested.value
+        JOIN element AS e ON e.element_id=requested.value
         WHERE EXISTS (SELECT 1 FROM json_each(e.{_ASSET_COLUMNS[project_type]}) AS p WHERE p.key=?)
-    """, (json.dumps(sorted(ids)), project_id)))
+        AND (? <> 'ae' OR e.path IS NOT NULL)
+    """, (json.dumps(sorted(ids)), project_id, project_type)))
 
     for chapter_position, item in items:
         for field, audio in fields:
@@ -78,6 +79,9 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     if not scripts:
         return []
 
+    native_ids = set()
+    if project_type == "ae":
+        native_ids = {row[0] for row in connection.execute("SELECT element_id FROM element WHERE path IS NULL")}
     chapters = {}
     for row in connection.execute("""
         SELECT c.* FROM chapters AS c JOIN scripts AS s USING (script_id)
@@ -97,7 +101,8 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     """, scope):
         item = dict(row)
         for field in ("audio_element_ids", "other_element_ids"):
-            item[field] = json.loads(item.pop(f"{field}_json"))
+            ids = json.loads(item.pop(f"{field}_json"))
+            item[field] = [element_id for element_id in ids if element_id not in native_ids]
         chapter = chapters[item["chapter_id"]]
         chapter["script_item_ids"].append(item["script_item_id"])
         chapter["items"].append(item)
@@ -125,6 +130,22 @@ def get_script(project_id: str, script_id: str, *, project_type: ProjectType = "
         return next(iter(read_scripts(connection, project_id, script_id, project_type=project_type)), None)
 
 
+def workspace_scripts() -> dict:
+    """读取工作间关联的 PR、AE 脚本及当前脚本 ID。"""
+    result = {}
+    with read_connection() as connection:
+        workspace = connection.execute("SELECT * FROM workspaces WHERE is_current=1").fetchone()
+        for project_type in ("pr", "ae"):
+            project_id = workspace[f"{project_type}_project_id"] if workspace is not None else None
+            project = connection.execute(f"SELECT script_id FROM {project_type}_project WHERE project_id=?",
+                                         (project_id,)).fetchone() if project_id is not None else None
+            result[project_type] = {
+                "project_id": project_id, "script_id": project["script_id"] if project is not None else None,
+                "scripts": read_scripts(connection, project_id, project_type=project_type) if project is not None else [],
+            }
+    return result
+
+
 def get_script_context(project_id: str) -> dict:
     """为脚本规划返回当前脚本和可引用的素材 ID。"""
     with read_connection() as connection:
@@ -133,7 +154,7 @@ def get_script_context(project_id: str) -> dict:
         if row is not None and row["script_id"] is not None:
             script = next(iter(read_scripts(connection, project_id, row["script_id"])), None)
         assets = [dict(asset) for asset in connection.execute("""
-            SELECT e.element_id, e.path, e.kind, e.source, json_extract(e.analyze, '$') AS analyze FROM project_elements AS e
+            SELECT e.element_id, e.path, e.kind, e.source, json_extract(e.analyze, '$') AS analyze FROM element AS e
             WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p WHERE p.key=?)
             ORDER BY e.path, e.element_id
         """, (project_id,))]
@@ -176,9 +197,10 @@ def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, d
 
 
 def patch_script_item(project_id: str, script_item_id: str, changes: dict, duration_ticks: int | None, *,
-                      project_type: ProjectType = "pr") -> dict:
+                      project_type: ProjectType = "pr", require_current: bool = True) -> dict:
     with write_connection() as connection:
-        require_current_project(connection, project_id, project_type=project_type)
+        if require_current:
+            require_current_project(connection, project_id, project_type=project_type)
         item = connection.execute("""
             SELECT i.script_item_id, i.position, i.start_ticks, i.end_ticks, c.script_id, c.position AS chapter_position
             FROM script_items AS i JOIN chapters AS c USING (chapter_id) JOIN scripts AS s USING (script_id)
@@ -187,18 +209,19 @@ def patch_script_item(project_id: str, script_item_id: str, changes: dict, durat
         if item is None:
             raise PremiereError("script_item_not_found", 404, "当前工程中找不到指定的脚本条目。")
 
-        text = changes.get("text")
+        text, item_type = changes.get("text"), changes.get("type")
         assets = {}
         for field in ("audio_element_ids", "other_element_ids"):
             if field in changes:
                 assets[field] = list(dict.fromkeys(changes[field]))
         if assets:
             _validate_elements(connection, project_id, [(item["chapter_position"], {**assets, "position": item["position"]})], project_type)
-        if text is not None or assets:
+        if text is not None or item_type is not None or assets:
             connection.execute("""
-                UPDATE script_items SET text=COALESCE(?, text), audio_element_ids_json=COALESCE(?, audio_element_ids_json),
+                UPDATE script_items SET text=COALESCE(?, text), type=COALESCE(?, type),
+                    audio_element_ids_json=COALESCE(?, audio_element_ids_json),
                     other_element_ids_json=COALESCE(?, other_element_ids_json) WHERE script_item_id=?
-            """, (text, json.dumps(assets["audio_element_ids"]) if "audio_element_ids" in assets else None,
+            """, (text, item_type, json.dumps(assets["audio_element_ids"]) if "audio_element_ids" in assets else None,
                   json.dumps(assets["other_element_ids"]) if "other_element_ids" in assets else None, script_item_id))
         if duration_ticks is not None and duration_ticks != int(item["end_ticks"]) - int(item["start_ticks"]):
             _retime_following_items(connection, item, duration_ticks)

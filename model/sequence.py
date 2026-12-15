@@ -42,10 +42,10 @@ class CreateSequenceArgs(ProjectEditArgs):
 
 
 class SwitchSequenceArgs(ProjectArgs):
-    sequence_id: str = Field(pattern=r"\S", description="目标序列 ID，可通过 premiere_read_project 查询。")
+    sequence_id: str = Field(pattern=r"\S", description="目标序列 ID，可通过 pr_read_project 查询。")
 
 
-class CaptureFrameArgs(ProjectArgs):
+class PrCaptureFrameArgs(ProjectArgs):
     sequence_id: str | None = Field(default=None, pattern=r"\S", description="可选，用于核对当前活动序列。")
     time_seconds: float | None = Field(
         default=None, ge=0, allow_inf_nan=False,
@@ -57,14 +57,14 @@ class CaptureFrameArgs(ProjectArgs):
     )
 
     @model_validator(mode="after")
-    def choose_times(self) -> "CaptureFrameArgs":
+    def choose_times(self) -> "PrCaptureFrameArgs":
         if self.time_seconds is not None and self.times_seconds is not None:
             raise ValueError("请在 time_seconds 和 times_seconds 中选择一项。")
         return self
 
 
 __all__ = [
-    "CaptureFrameArgs",
+    "PrCaptureFrameArgs",
     "CreateSequenceArgs",
     "SwitchSequenceArgs",
 ]

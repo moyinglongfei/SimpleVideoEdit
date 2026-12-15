@@ -242,7 +242,7 @@ async def _run_login(login: _Login) -> None:
             args, scoped = accept_cookie_file(request_id, contents)
             login.status = "retrying_download"
             await operation_queue.submit(
-                "premiere_download_media", lambda: retry_with_cookies(request_id, args, scoped, youtube_browser_cookies=True),
+                "download_media", lambda: retry_with_cookies(request_id, args, scoped, youtube_browser_cookies=True),
                 lane="local", source="download_login",
             ).wait()
     except PremiereError:

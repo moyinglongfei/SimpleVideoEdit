@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from exceptions import PremiereError
-from model.element import AnalyzeAudioArgs, AnalyzeMediaArgs
+from model.pr_element import AnalyzeAudioArgs, AnalyzeMediaArgs
 from utils.file_names import file_type
 
 from .audio import _read_audio_analysis, analyze_audio

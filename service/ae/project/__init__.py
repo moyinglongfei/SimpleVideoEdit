@@ -1,7 +1,7 @@
 """After Effects 工程文件的公开入口。"""
 
-from .crud import close_project, create_project, delete_project, list_projects, open_project, read_project, save_project, update_project
-from .lifecycle import quit_app, start_app
+from .crud import ae_close_project, ae_create_project, delete_project, ae_list_projects, ae_open_project, ae_read_project, ae_save_project, update_project
+from .lifecycle import ae_quit_app, ae_start_app
 
-__all__ = ["create_project", "open_project", "read_project", "list_projects", "update_project", "delete_project",
-           "save_project", "close_project", "start_app", "quit_app"]
+__all__ = ["ae_create_project", "ae_open_project", "ae_read_project", "ae_list_projects", "update_project", "delete_project",
+           "ae_save_project", "ae_close_project", "ae_start_app", "ae_quit_app"]

@@ -1,7 +1,7 @@
 from database.connection import DatabaseError
-from database.repositories.ae_layers import get_composition_layers
+from database.repositories.layers import get_composition_layers
 from exceptions import AfterEffectsError
-from model.ae_layer import CopyLayerArgs, LayerArgs, MoveLayerArgs, ReadLayerArgs, UpdateLayerArgs
+from model.layer import CopyLayerArgs, EditPathArgs, LayerArgs, MoveLayerArgs, ReadLayerArgs, UpdateLayerArgs
 from model.ae_project import SwitchCompositionArgs
 
 from ..adapters.jsxAep.connection import read_script
@@ -9,6 +9,7 @@ from ..project.crud import _call, _confirm_project, _error, _save_snapshot, _tar
 
 
 _LAYER_JSX = read_script("layer_edit_common.jsx")
+_PROPERTY_WRITE_JSX = read_script("property_write.jsx")
 
 
 def _layer_details(comp_id: int, layers: list[dict], layer_id: int | None) -> dict:
@@ -41,7 +42,7 @@ def _run_layer_operation(
         if mutating:
             action = result.pop("action", None)
             if action is None:
-                action = f"ae_{values['operation']}_layer" if script == "edit_layer" else f"ae_{script}"
+                action = f"{values['operation']}_layer" if script == "edit_layer" else script
         snapshot = _save_snapshot(snapshot, actual, action=action)
     project_id = snapshot.get("project_id")
     compositions = {item["comp_id"]: item for item in snapshot["compositions"]}
@@ -81,11 +82,20 @@ def read_layer(args: ReadLayerArgs) -> dict:
 
 
 def update_layer(args: UpdateLayerArgs) -> dict:
-    """修改图层时序、排序、开关和静态变换。"""
+    """修改图层时序、变换、混合模式和图层关系。"""
     values = args.model_dump(exclude={"project_id", "project_path", "comp_id"}, exclude_none=True)
-    if "parent_layer_id" in args.model_fields_set:
-        values["parent_layer_id"] = args.parent_layer_id
+    for field in ("parent_layer_id", "track_matte_layer_id"):
+        if field in args.model_fields_set:
+            values[field] = getattr(args, field)
     return _run_layer_operation("edit_layer", args, {"operation": "update", **values})
+
+
+def edit_path(args: EditPathArgs) -> dict:
+    """写入蒙版或形状的贝塞尔路径，复用 AE 原生关键帧执行逻辑。"""
+    values = args.model_dump(exclude={"project_id", "project_path", "comp_id"}, exclude_none=True)
+    if args.keyframes is not None:
+        return _run_layer_operation("set_keyframes", args, {**values, "shape_path_only": True}, shared_script=_PROPERTY_WRITE_JSX)
+    return _run_layer_operation("edit_path", args, values, shared_script=_PROPERTY_WRITE_JSX)
 
 
 def copy_layer(args: CopyLayerArgs) -> dict:

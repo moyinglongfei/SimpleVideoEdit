@@ -45,7 +45,7 @@ async def lifespan(_: FastAPI):
             await asyncio.to_thread(initialize_database)
             await asyncio.to_thread(restore_workspace)
             pr_effects = operation_queue.submit(
-                "premiere_read_effects", lambda: _sync_startup_effects("premiere_read_effects"), lane="premiere", source="startup",
+                "pr_read_effects", lambda: _sync_startup_effects("pr_read_effects"), lane="premiere", source="startup",
             )
             ae_effects = operation_queue.submit(
                 "ae_read_effects", lambda: _sync_startup_effects("ae_read_effects"), lane="after_effects", source="startup",

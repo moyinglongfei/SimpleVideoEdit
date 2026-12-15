@@ -4,7 +4,7 @@ from pathlib import Path
 from database.repositories.project_catalog import registered_project_path
 from database.repositories.project_timeline import save_registered_element
 from exceptions import PremiereError
-from model.element import RegisterElementArgs
+from model.pr_element import RegisterElementArgs
 from tools.runtime.operation_log import record_project_path
 
 

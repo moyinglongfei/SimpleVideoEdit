@@ -85,27 +85,62 @@ return projectOperation(function () {
     function updateLayer(comp, layer) {
         if (layer.locked && args.locked !== false) failProject("ae_layer_locked");
         if (args.index != null && args.index > comp.numLayers) failProject("ae_layer_index_invalid");
-        if (args.audio_enabled != null && (!(layer instanceof AVLayer) || !layer.hasAudio)) {
+        if (args.audio_enabled != null && (!isAVLayer(layer) || !layer.hasAudio)) {
             failProject("ae_layer_property_unavailable");
         }
+        if (args.three_d_layer != null && (!isAVLayer(layer) || typeof layer.threeDLayer !== "boolean")) {
+            failProject("ae_layer_property_unavailable");
+        }
+        var flatten = args.three_d_layer === false && layer.threeDLayer;
         var changeParent = args.hasOwnProperty("parent_layer_id");
         var parent = changeParent && args.parent_layer_id != null ? targetLayer(comp, args.parent_layer_id) : null;
         for (var ancestor = parent; ancestor; ancestor = ancestor.parent) {
             if (layerId(ancestor) === layerId(layer)) failProject("ae_layer_parent_cycle");
         }
-        var writes = transformWrites(layer, args.transform);
+        var blend = null;
+        if (args.blending_mode != null) {
+            if (!isAVLayer(layer) || !layer.hasVideo) failProject("ae_layer_property_unavailable");
+            blend = BlendingMode[args.blending_mode.toUpperCase()];
+            if (blend == null) failProject("ae_layer_blending_mode_invalid");
+        }
+        var changeSource = args.hasOwnProperty("track_matte_layer_id");
+        var changeMatte = changeSource || args.track_matte_type != null;
+        var previousMatte, previousMatteType, matte, matteType;
+        if (changeMatte) {
+            if (parseFloat(app.version) < 23 || !isAVLayer(layer) || !layer.hasVideo) {
+                failProject("ae_track_matte_unavailable");
+            }
+            previousMatte = layer.trackMatteLayer;
+            previousMatteType = layer.trackMatteType;
+            matte = changeSource ? (args.track_matte_layer_id == null ? null : targetLayer(comp, args.track_matte_layer_id)) : previousMatte;
+            if (!matte && args.track_matte_type != null) failProject("ae_track_matte_required");
+            if (matte && (!isAVLayer(matte) || !matte.hasVideo)) failProject("ae_track_matte_unavailable");
+            var seenMattes = {};
+            for (var node = matte; node; node = node.trackMatteLayer) {
+                var nodeId = layerId(node);
+                if (nodeId === layerId(layer) || seenMattes[nodeId]) failProject("ae_track_matte_cycle");
+                seenMattes[nodeId] = true;
+            }
+            matteType = args.track_matte_type == null ?
+                (trackMatteTypeName(previousMatteType) ? previousMatteType : TrackMatteType.ALPHA) :
+                TrackMatteType[args.track_matte_type.toUpperCase()];
+        }
+        var textWrite;
         if (args.text != null) {
             if (!(layer instanceof TextLayer)) failProject("ae_layer_property_unavailable");
             var text = layer.property("ADBE Text Properties").property("ADBE Text Document");
             if (text.isTimeVarying) failProject("ae_layer_property_animated");
             var document = text.value;
             document.text = args.text;
-            writes.push({property: text, value: document});
+            textWrite = {property: text, value: document};
         }
         var oldIndex = layer.index, reference = args.index == null ? null : comp.layer(args.index);
         var restore = [];
         try {
             if (layer.locked) setField("locked", false);
+            if (args.three_d_layer === true) setThreeD(true);
+            var writes = transformWrites(layer, args.transform, flatten ? 2 : null);
+            if (textWrite) writes.push(textWrite);
             if (args.stretch_percent != null || args.start_time_seconds != null ||
                     args.in_point_seconds != null || args.out_point_seconds != null) {
                 var startTime = layer.startTime, inPoint = layer.inPoint, outPoint = layer.outPoint, stretch = layer.stretch;
@@ -133,6 +168,24 @@ return projectOperation(function () {
             setField("solo", args.solo);
             setField("shy", args.shy);
             setField("audioEnabled", args.audio_enabled);
+            setField("blendingMode", blend);
+            if (blend != null && layer.blendingMode !== blend) failProject("ae_layer_blending_mode_invalid");
+            if (changeMatte && (layerId(previousMatte) !== layerId(matte) || matte && previousMatteType !== matteType)) {
+                var previousVisibility = previousMatte ? previousMatte.enabled : null;
+                var matteVisibility = matte ? matte.enabled : null;
+                restore.push(function () {
+                    if (previousMatte) layer.setTrackMatte(previousMatte, previousMatteType);
+                    else if (trackMatteTypeName(previousMatteType)) layer.setTrackMatte(null, previousMatteType);
+                    else layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE;
+                    if (previousMatte && previousMatte.enabled !== previousVisibility) previousMatte.enabled = previousVisibility;
+                    if (matte && matte.enabled !== matteVisibility) matte.enabled = matteVisibility;
+                });
+                if (matte) layer.setTrackMatte(matte, matteType);
+                else layer.removeTrackMatte();
+                if (layerId(layer.trackMatteLayer) !== layerId(matte) || matte && layer.trackMatteType !== matteType) {
+                    failProject("ae_track_matte_failed");
+                }
+            }
             if (reference && args.index !== oldIndex) {
                 restore.push(function () {
                     if (layer.index > oldIndex) layer.moveBefore(comp.layer(oldIndex));
@@ -141,6 +194,8 @@ return projectOperation(function () {
                 if (args.index < oldIndex) layer.moveBefore(reference);
                 else layer.moveAfter(reference);
             }
+            // Flatten after the other edits because AE discards 3D-only animation.
+            if (flatten) setThreeD(false);
             setField("locked", args.locked);
         } catch (error) {
             try {
@@ -156,6 +211,11 @@ return projectOperation(function () {
             var previous = layer[field];
             restore.push(function () { layer[field] = previous; });
             layer[field] = value;
+        }
+
+        function setThreeD(value) {
+            setField("threeDLayer", value);
+            if (layer.threeDLayer !== value) failProject("ae_layer_property_unavailable");
         }
 
         function setProperty(write) {

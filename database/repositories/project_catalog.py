@@ -49,10 +49,10 @@ def list_projects() -> list[dict[str, Any]]:
             return []
         projects = connection.execute("""
             SELECT pr_project.*,
-                   (SELECT COUNT(*) FROM project_elements AS e
+                   (SELECT COUNT(*) FROM element AS e
                     WHERE EXISTS (SELECT 1 FROM json_each(e.pr_project_bins_json) AS p
                                   WHERE p.key=pr_project.project_id)) AS element_count,
-                   (SELECT COUNT(*) FROM project_sequences WHERE project_id=pr_project.project_id) AS sequence_count
+                   (SELECT COUNT(*) FROM sequence WHERE project_id=pr_project.project_id) AS sequence_count
             FROM pr_project
             ORDER BY COALESCE(pr_project.edited_at, pr_project.saved_at, pr_project.created_at) DESC, pr_project.name
         """)
@@ -94,7 +94,7 @@ def get_project_details(project_id: str) -> dict[str, Any] | None:
         sequences = []
         for row in connection.execute("""
             SELECT sequence_id, name, width, height, timebase, settings_json
-            FROM project_sequences WHERE project_id=? ORDER BY rowid
+            FROM sequence WHERE project_id=? ORDER BY rowid
         """, (project_id,)):
             sequence = dict(row)
             sequence["settings"] = json.loads(sequence.pop("settings_json"))

@@ -65,7 +65,7 @@ codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\p
 
 如果希望 MCP 启动时自动尝试打开 Premiere Pro，可在命令末尾添加 `--start-premiere`。其他支持 stdio 的 MCP 客户端可以使用相同的 Python 启动命令与参数，并将工作目录或 `PYTHONPATH` 指向项目根目录。
 
-注册完成后开启新的 Agent 会话，确认 `simple-video-edit` 的工具可用，并调用 `premiere_read_project` 或 `ae_read_project` 检查所需的工程连接状态。
+注册完成后开启新的 Agent 会话，确认 `simple-video-edit` 的工具可用，并调用 `pr_read_project` 或 `ae_read_project` 检查所需的工程连接状态。
 
 ### 5. 启动前端（可选）
 

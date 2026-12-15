@@ -77,6 +77,8 @@ const transformNames = {
           <div v-if="layer.element_id"><dt>素材 ID</dt><dd><code>{{ layer.element_id }}</code></dd></div>
           <div v-if="layer.source"><dt>来源</dt><dd class="wrap">{{ layer.source.path ?? layer.source.name }}<template v-if="layer.source.missing"> · 缺失</template></dd></div>
           <div v-if="layer.parent_layer_id != null"><dt>父图层</dt><dd>{{ layerName(comp.layers, layer.parent_layer_id) }} · #{{ layer.parent_layer_id }}</dd></div>
+          <div v-if="layer.track_matte_layer_id != null"><dt>轨道遮罩</dt><dd>{{ layerName(comp.layers, layer.track_matte_layer_id) }} · #{{ layer.track_matte_layer_id }} · {{ layer.track_matte_type }}</dd></div>
+          <div v-if="layer.blending_mode"><dt>混合模式</dt><dd>{{ layer.blending_mode }}</dd></div>
           <div><dt>起点 / 伸缩</dt><dd>{{ seconds(layer.start_time_seconds) }} / {{ number(layer.stretch_percent, '%') }}</dd></div>
           <div v-if="layer.edit_version != null"><dt>图层版本</dt><dd>{{ layer.edit_version }} · {{ date(layer.edited_at) }}</dd></div>
           <div v-if="layer.has_audio"><dt>音频</dt><dd>{{ layer.audio_enabled ? '启用' : '静音' }}</dd></div>

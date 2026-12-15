@@ -2,13 +2,13 @@
 
 from . import adapters, clip, effect, element, project, sequence
 from .clip import copy_clip, cut_clip, delete_clip, edit_clip_properties, move_clip, move_clip_to_track, read_clip, set_clip_speed
-from .effect import add_clip_effect, add_keyframes, add_transition, list_effects, read_effect_parameters, read_effects
+from .effect import add_clip_effect, pr_add_keyframes, add_transition, list_effects, pr_read_effect_parameters, pr_read_effects
 from .element import place_adjustment_layer, place_audio, place_image, place_subtitle, place_text, place_video
 from .project import (
-    changes_since, close_project, create_project, get_project_details, list_projects, open_project, organize_assets,
-    quit_app, read_project, restart_app, save_project, start_app, switch_project,
+    changes_since, pr_close_project, pr_create_project, export_sequence, get_project_details, pr_list_projects, pr_open_project, organize_assets,
+    pr_quit_app, pr_read_project, restart_app, pr_save_project, pr_start_app, switch_project,
 )
-from .sequence import capture_frame, create_sequence, switch_sequence
+from .sequence import pr_capture_frame, create_sequence, switch_sequence
 
 __all__ = [
     # 业务包
@@ -19,23 +19,24 @@ __all__ = [
     "clip",
     "effect",
     # 工程
-    "create_project",
-    "read_project",
+    "pr_create_project",
+    "pr_read_project",
     "switch_project",
-    "open_project",
-    "close_project",
-    "start_app",
-    "quit_app",
+    "pr_open_project",
+    "pr_close_project",
+    "pr_start_app",
+    "pr_quit_app",
     "restart_app",
-    "save_project",
+    "pr_save_project",
+    "export_sequence",
     "organize_assets",
-    "list_projects",
+    "pr_list_projects",
     "get_project_details",
     "changes_since",
     # 序列
     "create_sequence",
     "switch_sequence",
-    "capture_frame",
+    "pr_capture_frame",
     # 元素
     "place_image",
     "place_video",
@@ -54,9 +55,9 @@ __all__ = [
     "delete_clip",
     # 效果
     "list_effects",
-    "read_effects",
-    "read_effect_parameters",
+    "pr_read_effects",
+    "pr_read_effect_parameters",
     "add_clip_effect",
     "add_transition",
-    "add_keyframes",
+    "pr_add_keyframes",
 ]
