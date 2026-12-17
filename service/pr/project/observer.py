@@ -1,6 +1,6 @@
 from time import monotonic
 
-from core.observer import HostObserver
+from core.observer import HostObserver, HostTimeline
 
 from ..adapters.index import backend_scope
 from ..adapters.pymiere.process import premiere_pid
@@ -11,7 +11,11 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
     if premiere_pid() != pid:
         return None, scanned, None
     target = watch_state()
-    if target is None:
+    sequence_id = target.get("active_sequence_id") if target else None
+    observer.report_state(pid, HostTimeline(
+        sequence_id, target.get("active_sequence_name") or "", target.get("project_path"),
+    ) if target and sequence_id is not None else None, bridge_ready=target is not None)
+    if not target or not target.get("project_path"):
         return None, scanned, 4
     version = tuple(int(part) for part in target["version"].split(".")[:2] if part.isdigit())
     signal = (target["project_id"], target["project_path"], target["counter"])
@@ -22,4 +26,4 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
     return previous, scanned, 0.8
 
 
-observer = HostObserver("observe_pr_project", "premiere", _observe)
+observer = HostObserver("observe_pr_project", "premiere", _observe, premiere_pid)

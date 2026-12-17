@@ -1,6 +1,5 @@
 // 定位 Premiere 片段、检查转场和读取链接状态。
 function clipOperationContext(args, target, sequence, found) {
-    var ticksPerSecond = 254016000000;
     var audio = args.track_type === "audio";
     var tracks = audio ? sequence.audioTracks : sequence.videoTracks;
     var clip = found.clip;
@@ -28,8 +27,8 @@ function clipOperationContext(args, target, sequence, found) {
             for (var i = 0; qeTrack && i < qeTrack.numItems; i++) {
                 var item = qeTrack.getItemAt(i);
                 if (!item || item.type !== "Clip") continue;
-                var qeStart = item.start.ticks == null ? Number(item.start.secs) * ticksPerSecond : Number(item.start.ticks);
-                if (Math.abs(qeStart - start) < 0.001 * ticksPerSecond) {
+                var qeStart = item.start.ticks == null ? secondsToTicks(Number(item.start.secs)) : Number(item.start.ticks);
+                if (Math.abs(qeStart - start) < secondsToTicks(0.001)) {
                     if (hit) fail("qe_clip_unavailable");
                     hit = item;
                 }
@@ -75,7 +74,7 @@ function clipOperationContext(args, target, sequence, found) {
         return links.sort().join("|");
     }
 
-    return {ticksPerSecond: ticksPerSecond, audio: audio, tracks: tracks, clip: clip, result: result,
+    return {audio: audio, tracks: tracks, clip: clip, result: result,
         fail: fail, transitionOnTrack: transitionOnTrack, qeClip: qeClip, clipTimes: clipTimes,
         componentNames: componentNames, onTrack: onTrack, linkedState: linkedState};
 }

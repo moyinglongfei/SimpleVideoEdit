@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from core.workspace import require_workspace_project_id
+from service.workspace import require_workspace_project_id
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
 from model.ae_project import AeReadProjectArgs, UpdateProjectArgs

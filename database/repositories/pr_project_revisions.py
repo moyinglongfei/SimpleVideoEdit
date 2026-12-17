@@ -107,7 +107,7 @@ def record_native_placement(
     apply: Callable[[], None],
 ) -> int:
     """在工程文件提交时登记对应的素材、片段和版本。"""
-    with write_connection() as connection:
+    with write_connection(f"project:pr:{project_id}") as connection:
         require_current_project(connection, project_id)
         row = connection.execute("SELECT * FROM pr_project WHERE project_id=?", (project_id,)).fetchone()
         if row is None:
@@ -157,7 +157,7 @@ def sync_project(
     """同一事务内同步工程、素材元素、实际片段和版本历史。"""
     project_path = _normalize(snapshot)
     project_id = snapshot["project_id"]
-    with write_connection() as connection:
+    with write_connection(f"project:pr:{project_id}") as connection:
         prior = connection.execute(
             "SELECT edit_version, snapshot_json FROM pr_project WHERE project_id = ?", (project_id,),
         ).fetchone()

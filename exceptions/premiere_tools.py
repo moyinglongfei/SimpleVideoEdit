@@ -27,6 +27,8 @@ ELEMENT_FAILURES = {
     "media_import_failed": (422, "Premiere Pro 无法导入此素材，请检查文件格式。"),
     "unsupported_media": (422, "无法识别可用的媒体素材。请检查是否离线或附带代理文件。"),
     "unsupported_property": (422, "目标片段不支持所选属性。"),
+    "layout_source_size_unavailable": (422, "无法从 Premiere 读取素材宽高，不能自动适配此布局区域。"),
+    "layout_canvas_size_changed": (409, "序列画布尺寸已变化，请同步工程并重新读取布局。"),
     "animated_property": (409, "目标属性带有关键帧，请在 Premiere Pro 中编辑关键帧。"),
     "keyframe_not_supported": (422, "该片段属性不支持关键帧。"),
     "keyframe_value_type": (422, "关键帧的值与实际参数类型或数组长度不一致。"),

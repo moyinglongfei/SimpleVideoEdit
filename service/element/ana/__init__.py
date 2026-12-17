@@ -53,7 +53,7 @@ def _media_kind(path: Path) -> tuple[str, dict | None]:
 
 def analyze_media(args: AnalyzeMediaArgs) -> dict:
     """按素材类型返回可供模型理解的预览和分析数据。"""
-    from core.workspace import get_current_workspace, require_workspace_project_id
+    from service.workspace import get_current_workspace, require_workspace_project_id
 
     if args.project_id is not None:
         require_workspace_project_id(args.project_id)

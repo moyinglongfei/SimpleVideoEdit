@@ -39,7 +39,7 @@ def _read_audio_analysis(path: Path) -> tuple[str, dict]:
 
 def analyze_audio(args: AnalyzeAudioArgs) -> dict[str, Any]:
     """音频分析主入口。统一复用缓存、分析节拍和起音并登记素材。"""
-    from core.workspace import require_workspace_project_id
+    from service.workspace import require_workspace_project_id
 
     project_id = require_workspace_project_id(args.project_id)
     record_project_path(registered_project_path(project_id))

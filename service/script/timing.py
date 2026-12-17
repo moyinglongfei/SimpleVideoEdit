@@ -1,6 +1,6 @@
 from exceptions import PremiereError
-from model.script import ChapterDraft, ScriptItemDraft
-from utils.time import TICKS_PER_SECOND, seconds_to_ticks
+from model.script import ChapterDraft, ScriptItemDraft, TimelineId
+from utils.time import TICKS_PER_SECOND, seconds_to_ticks, ticks_to_seconds
 
 
 def _quick_subtitle_ticks(text: str) -> int:
@@ -25,23 +25,23 @@ def _time_item(item: ScriptItemDraft, start: int, chapter_position: int, positio
         raise PremiereError("chapter_duration_too_short", 422, "条目时长不足一个 tick。", details=location)
     end = start + duration
     try:
-        end_seconds = end / TICKS_PER_SECOND
+        end_seconds = ticks_to_seconds(end)
     except OverflowError:
         raise PremiereError("chapter_time_out_of_range", 422, "脚本累计时长超出可存储的范围。", details=location) from None
     return {
         "position": position,
         "text": item.text,
         "type": item.type,
-        "start_seconds": start / TICKS_PER_SECOND,
+        "start_seconds": ticks_to_seconds(start),
         "end_seconds": end_seconds,
         "start_ticks": str(start),
         "end_ticks": str(end),
-        "audio_element_ids": list(dict.fromkeys(item.audio_element_ids)),
-        "other_element_ids": list(dict.fromkeys(item.other_element_ids)),
+        "timeline_id": item.timeline_id,
+        "scene_layout_id": item.scene_layout_id,
     }, end
 
 
-def time_chapters(chapters: list[ChapterDraft]) -> list[dict]:
+def time_chapters(chapters: list[ChapterDraft], timeline_id: TimelineId | None = None) -> list[dict]:
     """跨章节累加条目时长，统一生成秒数和 ticks。"""
     start = 0
     rows = []
@@ -49,6 +49,8 @@ def time_chapters(chapters: list[ChapterDraft]) -> list[dict]:
         items = []
         for position, item in enumerate(chapter.items, start=1):
             row, start = _time_item(item, start, chapter_position, position)
+            if row["timeline_id"] is None and "timeline_id" not in item.model_fields_set:
+                row["timeline_id"] = timeline_id
             items.append(row)
         rows.append({"name": chapter.name, "position": chapter_position, "items": items})
     return rows

@@ -3,12 +3,11 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 
 from core.operations import operation_queue
-from core.workspace import create_workspace, get_current_workspace, update_workspace_projects
 from database.connection import DatabaseError
 from database.models import Workspace
-from database.repositories.workspaces import list_workspaces
 from exceptions import PremiereError, WorkspaceProjectNotFound
 from model.workspace import CreateWorkspace, WorkspaceProject
+from service.workspace import create_workspace, get_current_workspace, get_host_state, list_workspaces, update_workspace_projects
 
 
 router = APIRouter()
@@ -17,6 +16,11 @@ router = APIRouter()
 @router.get("/api/workspace")
 def current_workspace() -> Workspace | None:
     return get_current_workspace()
+
+
+@router.get("/api/workspace/host-timelines")
+async def host_timelines() -> dict:
+    return get_host_state()
 
 
 @router.get("/api/workspaces")

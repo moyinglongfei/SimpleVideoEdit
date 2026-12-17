@@ -13,10 +13,11 @@ from utils.file_names import FILE_EXTENSIONS
 
 from ..adapters.index import element_target, execute_element, prepare_native_placement
 from ..project import autosave_project, changes_since, registered_project_path, version_conflict
+from .layout import layout_rectangle
 
 
 def _place_native(args: PlaceTextArgs | PlaceSubtitleArgs, expected_version: int, action: str) -> dict:
-    from core.workspace import require_workspace_project_id
+    from service.workspace import require_workspace_project_id
 
     project_id = require_workspace_project_id(args.project_id)
     path = registered_project_path(project_id)
@@ -56,7 +57,10 @@ def _place_element(args: PlaceImageArgs | PlaceVideoArgs | PlaceAudioArgs, kind:
         raise PremiereError("invalid_media", *ELEMENT_FAILURES["invalid_media"])
 
     target = element_target(args)
-    payload = {**args.model_dump(), "media_path": str(media)}
+    payload = {**args.model_dump(exclude={"layout"}), "media_path": str(media)}
+    if isinstance(args, (PlaceImageArgs, PlaceVideoArgs)) and args.layout is not None:
+        rectangle = layout_rectangle(args.layout, target["project_id"], target["sequence_id"])
+        payload["layout_rectangle"] = rectangle.placement()
     result = execute_element("place", {**payload, **target, "kind": kind}, "clip_id")
     if (element := result.get("_element")) is not None:
         element.update(kind=kind, placed=True)

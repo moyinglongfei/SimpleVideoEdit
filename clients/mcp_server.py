@@ -28,10 +28,11 @@ from tools.ae.capture_frame import NAME as _AE_CAPTURE_FRAME
 from tools.pr.analyze_media import NAME as _ANALYZE_MEDIA
 from tools.pr.capture_frame import NAME as _CAPTURE_FRAME
 from tools.pr.download_media import NAME as _DOWNLOAD_MEDIA
-from tools.pr.get_queue_status import NAME as _QUEUE_STATUS
+from tools.common import list_operations, read_script_context, read_workspace
+from tools.common.get_queue_status import NAME as _QUEUE_STATUS
 from tools.runtime.dispatch import AE_PROJECT_EDITS, AE_TOOLS, TOOLS, batch_needs_initial_version, tool_uses_premiere
 
-from .script_context import SCRIPT_TOOL, ScriptContext
+from .script_context import SCRIPT_TOOL, ScriptContext, script_plan_changed
 
 _BATCH = "batch_adjust"
 _BATCH_STATUS = "get_batch_status"
@@ -41,7 +42,14 @@ _APP_LIFECYCLE_TOOLS = {"pr_start_app", "pr_quit_app", "restart_app"}
 _LOG_LEVELS = ("debug", "info", "notice", "warning", "error", "critical", "alert", "emergency")
 _TERMINAL = {"completed", "failed"}
 _OPERATION_TIMEOUT = httpx.Timeout(None, connect=3, write=30, pool=5)
-_SCRIPT_WRITES = {"pr_create_script", "pr_edit_script_item", "ae_create_script", "ae_edit_script_item"}
+_SCRIPT_WRITES = {"create_script", "edit_script_item"}
+_LAYOUT_WRITE = "edit_script_item_layout"
+_SCRIPT_TIMELINE_WRITES = {
+    "place_image", "place_video", "place_audio", "place_text", "place_subtitle", "place_adjustment_layer",
+    "move_clip", "cut_clip", "delete_clip", "copy_clip", "set_clip_speed", "create_sequence",
+    "place_element", "place_precomposition", "precompose_layers", "copy_layer", "move_layer", "delete_layer",
+    "update_layer", "create_composition", _LAYOUT_WRITE,
+}
 _logger = logging.getLogger(__name__)
 
 
@@ -86,7 +94,7 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
     def ae_response(name: str, arguments: dict, response: httpx.Response, body: Any) -> CallToolResult:
         nonlocal ae_context_id, ae_context_order
         order = response.headers.get(OPERATION_ORDER_HEADER, "")
-        update = name not in {"ae_create_script", "ae_edit_script_item"} and order.isdecimal() and int(order) >= ae_context_order
+        update = order.isdecimal() and int(order) >= ae_context_order
         if update:
             ae_context_order = int(order)
         if not isinstance(body, dict):
@@ -178,14 +186,14 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                  annotations=ToolAnnotations(read_only_hint=True)
                  if name in {"pr_read_project", "pr_read_effect_parameters", "ae_read_project", "list_projects", "read_layer",
                              "ae_read_effects", "ae_read_effect_parameters", "read_keyframe_properties", "list_eases", "read_animation_presets",
-                             *_FRAME_TOOLS, _QUEUE_STATUS} else None)
+                             "read_script_item_layout", read_workspace.NAME, list_operations.NAME, *_FRAME_TOOLS, _QUEUE_STATUS} else None)
             for name, tool in TOOLS.items()
         ]
         tools.append(Tool(name=_BATCH_STATUS, description="查询批量任务进度。任务结束时返回步骤结果和工程上下文。",
                           input_schema=BatchTaskStatusArgs.model_json_schema(),
                           annotations=ToolAnnotations(read_only_hint=True)))
-        tools.append(Tool(name=SCRIPT_TOOL, description="读取当前工作间 PR 和 AE 工程的最新脚本、章节和条目。",
-                          input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+        tools.append(Tool(name=SCRIPT_TOOL, description=read_script_context.DESCRIPTION,
+                          input_schema=read_script_context.INPUT_MODEL.model_json_schema(),
                           annotations=ToolAnnotations(read_only_hint=True)))
         return ListToolsResult(tools=tools)
 
@@ -193,6 +201,8 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
         name, arguments = params.name, params.arguments or {}
         if name not in TOOLS and name not in {_BATCH_STATUS, SCRIPT_TOOL}:
             return _result({"code": "tool_not_found", "message": "未注册的工具。"}, failed=True)
+        if name in {read_workspace.NAME, list_operations.NAME}:
+            return await execute_tool(name, arguments, ctx)
         baseline = update = None
         try:
             baseline, update = await scripts.context_for_tool(full=name == SCRIPT_TOOL)
@@ -201,8 +211,8 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
                 return _result({"code": "script_context_unavailable", "message": "暂时无法读取工作间脚本。"}, failed=True)
         if name == SCRIPT_TOOL:
             return _result({"script_context": update})
-        if update is not None and (
-            name in AE_PROJECT_EDITS | _SCRIPT_WRITES | {"export_sequence"}
+        if update is not None and script_plan_changed(update) and (
+            name in AE_PROJECT_EDITS | _SCRIPT_WRITES | {"export_sequence", _LAYOUT_WRITE}
             or name == _BATCH and batch_needs_initial_version(arguments)
             or name in TOOLS and issubclass(TOOLS[name].INPUT_MODEL, ProjectEditArgs)
         ):
@@ -212,7 +222,22 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
         payload = result.structured_content
         if isinstance(payload, dict):
             if name in _SCRIPT_WRITES and not result.is_error:
-                scripts.remember_write(baseline, payload, created=name.endswith("create_script"))
+                scripts.remember_write(baseline, payload, created=name == "create_script")
+            if name == _LAYOUT_WRITE and not result.is_error:
+                scripts.remember_layout(baseline, payload)
+            if (name in _SCRIPT_TIMELINE_WRITES and not result.is_error
+                    or name == _BATCH_STATUS and payload.get("status") in _TERMINAL):
+                try:
+                    latest, after = await scripts.context_for_tool()
+                except (httpx.HTTPError, ValueError):
+                    after = None
+                if after is not None:
+                    if update is not None:
+                        if update["kind"] == "snapshot":
+                            after = {"kind": "snapshot", "projects": latest}
+                        elif after["kind"] == "changes":
+                            after["changes"] = [*update["changes"], *after["changes"]]
+                    update = after
             if update is not None:
                 return _result({**payload, "script_context": update}, failed=result.is_error,
                                media=[item for item in result.content if isinstance(item, (ImageContent, ResourceLink))])
@@ -581,12 +606,18 @@ def create_server(backend: httpx.AsyncClient, *, start_premiere: bool = False) -
             "填写实际发现位置 source 和自然语言分析 analyze，再通过返回的 element_id 在 PR 或 AE 中引用同一文件素材。"
             "用 download_media 获取原始素材。用 analyze_media 生成仅供查看的预览和音频测量，"
             "再把预览交给支持视频的多模态理解工具。"
-            "制作前为对应工程登记脚本。PR 成片用 pr_create_script，每个 AE 动效工程都用 ae_create_script 登记脚本。"
+            "制作前用 create_script 为对应工程登记脚本。project_id 可传当前工作间绑定的 PR 或 AE 工程 ID。"
             "简单动画或可复用的模块动画也要登记，一章一条即可，写清动画内容和持续秒数。已有脚本时沿用并按需更新。"
-            "AE 脚本的素材 ID 仅引用外部文件。预合成和原生图层在条目文字中描述。脚本工具默认写入工作间中对应的工程。"
-            "用 read_script_context 读取最新脚本。若客户端支持订阅，可订阅 simple-video-edit://workspace/scripts。"
+            "脚本条目的素材引用根据实际 PR 片段或 AE 文件图层与条目时间重叠自动计算。"
+            "有多个序列或合成时，通过条目的 timeline_id 或同工程布局明确目标。"
+            "脚本、PR 和 AE 统一使用 placement_seconds 指定从时间轴起点算起的放置时间，duration_seconds 指定持续秒数。"
+            "AE 预合成和原生图层在条目文字中描述。脚本工具默认写入工作间中对应的工程。"
+            "用 read_workspace 读取当前工作间和 Adobe 连接状态，用 list_operations 查看操作记录。"
+            "用 read_script_context 读取最新脚本及条目的 scene_layout。用 read_script_item_layout 和 edit_script_item_layout 按条目读取或保存布局。"
+            "PR 放置图片、视频或原生文字时，优先使用条目布局中的矩形区域，传入 layout 的 script_item_id 和 layout_id，由工具将素材放入区域。"
+            "若客户端支持订阅，可订阅 simple-video-edit://workspace/scripts。"
             "工具返回 script_context 时请采用最新脚本。收到 script_context_changed 时，该编辑尚未执行，请更新计划后再提交。"
-            "按脚本条目时间规划 AE 动效和 PR 剪辑。更新计划时调用对应工程的 pr_edit_script_item 或 ae_edit_script_item，并采用返回的时间。"
+            "按脚本条目时间规划 AE 动效和 PR 剪辑。更新计划时调用 edit_script_item，传入条目所属的工程 ID，并采用返回的时间。"
             "继续已有视频时，用 pr_read_project 的 full_context 或 ae_read_project 取得工程关联的 script。"
             "如果编辑请求收到新的工程上下文，该编辑尚未执行，请先按返回的变化更新计划。"
             "Premiere 操作按后端收到的顺序执行。可随时用 get_queue_status 查询待办和正在执行的任务。"

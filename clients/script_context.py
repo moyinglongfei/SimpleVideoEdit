@@ -14,16 +14,22 @@ from mcp.types import (
 )
 
 from database.repositories.pr_project_revisions import _diff
+from tools.common.read_script_context import NAME as SCRIPT_TOOL
 
 
 SCRIPT_URI = "simple-video-edit://workspace/scripts"
-SCRIPT_TOOL = "read_script_context"
 
 
 def _indexed(projects: dict) -> dict:
+    def item_tree(item: dict) -> dict:
+        scene = item.get("scene_layout")
+        if scene is None:
+            return item
+        return {**item, "scene_layout": {**scene, "layouts": {str(layout["layer_order"]): layout for layout in scene["layouts"]}}}
+
     def script_tree(script: dict) -> dict:
         return {**script, "chapters": {
-            chapter["chapter_id"]: {**chapter, "items": {item["script_item_id"]: item for item in chapter["items"]}}
+            chapter["chapter_id"]: {**chapter, "items": {item["script_item_id"]: item_tree(item) for item in chapter["items"]}}
             for chapter in script["chapters"]
         }}
 
@@ -33,6 +39,13 @@ def _indexed(projects: dict) -> dict:
 
 def _changes(previous: dict, current: dict) -> list[dict]:
     return _diff(_indexed(previous), _indexed(current)) if previous != current else []
+
+
+def script_plan_changed(update: dict) -> bool:
+    return update["kind"] == "snapshot" or any(
+        len(change["path"]) != 8 or change["path"][-1] not in {"audio_element_ids", "other_element_ids"}
+        for change in update["changes"]
+    )
 
 
 class ScriptContext:
@@ -78,9 +91,31 @@ class ScriptContext:
         self.delivered = {**baseline, host: {**scope, "scripts": scripts,
                                            "script_id": script_id if created else scope["script_id"]}}
 
+    def remember_layout(self, baseline: dict | None, result: dict) -> None:
+        if baseline is None or self.delivered is not baseline:
+            return
+        scene = result["scene_layout"]
+        scene_id = scene["scene_layout_id"]
+
+        def update_item(item: dict) -> dict:
+            if item["script_item_id"] == result["script_item_id"] or item.get("scene_layout_id") == scene_id:
+                return {**item, "scene_layout_id": scene_id, "scene_layout": scene}
+            return item
+
+        self.delivered = {
+            host: {**scope, "scripts": [
+                {**script, "chapters": [
+                    {**chapter, "items": [update_item(item) for item in chapter["items"]]}
+                    for chapter in script["chapters"]
+                ]}
+                for script in scope["scripts"]
+            ]}
+            for host, scope in baseline.items()
+        }
+
     async def list_resources(self, _: ServerRequestContext, _params: PaginatedRequestParams | None) -> ListResourcesResult:
         return ListResourcesResult(resources=[Resource(uri=SCRIPT_URI, name="workspace_scripts", mime_type="application/json",
-                                                       description="当前工作间的 PR、AE 脚本及条目。")])
+                                                       description="当前工作间的 PR、AE 脚本、条目和画面布局。")])
 
     async def read_resource(self, _: ServerRequestContext, params: ReadResourceRequestParams) -> ReadResourceResult:
         self._check_uri(str(params.uri))
@@ -115,10 +150,14 @@ class ScriptContext:
         previous = None
         while True:
             try:
-                async with self.backend.stream("GET", "api/script-events", timeout=httpx.Timeout(25, connect=3)) as stream:
+                async with self.backend.stream("GET", "api/events", timeout=httpx.Timeout(25, connect=3)) as stream:
                     stream.raise_for_status()
                     async for line in stream.aiter_lines():
-                        if line != "event: scripts":
+                        if not line.startswith("data: "):
+                            continue
+                        resources = json.loads(line[6:])
+                        if not any(key in {"*", "workspace"} or key.startswith(("scripts:", "layout:", "project:"))
+                                   for key in resources):
                             continue
                         current = await self._read()
                         if current != previous:

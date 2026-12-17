@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, model_validator
 
 from .pr_element import ElementArgs, ElementTargetArgs
 from .pr_project import ProjectEditArgs
@@ -22,7 +22,10 @@ class ClipEditArgs(EffectClipArgs, ProjectEditArgs):
 
 
 class MoveClipArgs(ClipEditArgs):
-    start_seconds: float = Field(ge=0, description="片段在当前轨道上的新起点，按序列帧对齐。")
+    placement_seconds: float = Field(
+        ge=0, validation_alias=AliasChoices("placement_seconds", "start_seconds"),
+        description="片段在当前轨道上的新起点，单位为秒。",
+    )
 
 
 class MoveClipTrackArgs(EffectClipArgs, ProjectEditArgs):
@@ -43,7 +46,7 @@ class EditClipPropertiesArgs(ElementArgs):
 
     @model_validator(mode="after")
     def require_property(self) -> "EditClipPropertiesArgs":
-        if all(value is None for value in (self.position, self.scale_percent, self.rotation_degrees, self.opacity_percent)):
+        if all(value is None for value in (self.layout, self.position, self.scale_percent, self.rotation_degrees, self.opacity_percent)):
             raise ValueError("至少填写一项画面属性。")
         return self
 

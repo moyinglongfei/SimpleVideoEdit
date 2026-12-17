@@ -4,11 +4,12 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from service.workspace import set_current_target
 from exceptions import AfterEffectsError
 from model.composition import AeCaptureFrameArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
 from tools.runtime.operation_log import record_project_path
 from utils.frame_preview import compose_frames, read_exported_frame
-from utils.time import FRAME_RATES
+from utils.time import exact_frame_rate
 
 from ..layer.crud import _run_layer_operation
 from ..project.crud import _call, _confirm_project, _error, _save_snapshot, _target_path
@@ -32,9 +33,7 @@ def create_composition(args: CreateCompositionArgs) -> dict:
     """创建并打开一个合成，保存工程并同步合成目录。"""
     path = _target_path(args)
     values = args.model_dump(exclude={"project_id", "project_path"})
-    rate = FRAME_RATES.get(args.frame_rate)
-    if rate is not None:
-        values["frame_rate"] = rate[0] / rate[1]
+    values["frame_rate"] = exact_frame_rate(args.frame_rate)
     result = _call("create_composition", {**values, "project_path": str(path) if path else None}, timeout=30)
     return _composition_result(result, path, action="create_composition")
 
@@ -43,7 +42,10 @@ def switch_composition(args: SwitchCompositionArgs) -> dict:
     """在 AE 中打开指定合成并同步活动合成信息。"""
     path = _target_path(args)
     result = _call("switch_composition", {"project_path": str(path) if path else None, "comp_id": args.comp_id})
-    return _composition_result(result, path)
+    switched = _composition_result(result, path)
+    if switched.get("project_id") and switched["active_comp_id"] is not None:
+        set_current_target("ae", switched["project_id"], switched["active_comp_id"])
+    return switched
 
 
 def place_precomposition(args: PlacePrecompositionArgs) -> dict:

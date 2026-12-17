@@ -198,7 +198,7 @@ def save_audio_analysis(
     project_id: str, *, path: Path | None, element_id: str | None, analyze: str, analysis_data: dict, force: bool,
 ) -> dict:
     """登记素材并存入音频测量数据。"""
-    with write_connection() as connection:
+    with write_connection(f"project:pr:{project_id}") as connection:
         require_current_project(connection, project_id)
         row = _ensure_element(connection, path, element_id)
         assignments, registered = _element_assignments(row, project_id)
@@ -217,7 +217,7 @@ def save_audio_analysis(
 
 
 def save_registered_element(project_id: str, *, path: Path | None, element_id: str | None, data: dict) -> dict:
-    with write_connection() as connection:
+    with write_connection(f"project:pr:{project_id}") as connection:
         require_current_project(connection, project_id)
         element = _ensure_element(connection, path, element_id)
         element_id = element["element_id"]

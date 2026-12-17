@@ -1,4 +1,5 @@
 ExtendJSON.stringify((function (args) {
+// __TIME_JSX__
     var project = app.isDocumentOpen() && app.project;
     if (!project || project.documentID !== args.project_id || project.path !== args.project_path) {
         return {failure: "project_mismatch"};
@@ -15,9 +16,8 @@ ExtendJSON.stringify((function (args) {
         if (!(frame > 0) || !(requested >= 0 && requested < end && requested <= 9007199254740991)) {
             return {failure: "frame_out_of_range", details: {frame_index: i + 1}};
         }
-        positions.push(String(Math.floor(requested / frame) * frame));
+        positions.push(String(snapToPreviousFrame(requested, frame)));
     }
-    var position = String(Math.floor(requested / frame) * frame);
     var qeSequence;
     try {
         app.enableQE();
@@ -27,9 +27,10 @@ ExtendJSON.stringify((function (args) {
         return {failure: "frame_export_unavailable"};
     }
 
-    var moved = false, restored = true, frames = [], failure = null;
+    // ExtendJSON 会丢掉原生数组的元素，用数字键返回每帧记录。
+    var moved = false, restored = true, frames = {}, failure = null, index = 0;
     try {
-        for (var index = 0; index < positions.length; index++) {
+        for (; index < positions.length; index++) {
             var position = positions[index];
             if (String(sequence.getPlayerPosition().ticks) !== position) {
                 moved = true;
@@ -43,7 +44,7 @@ ExtendJSON.stringify((function (args) {
             }
             // Python 检查实际写出的 PNG。QE 的返回值无法确认文件是否写出。
             qeSequence.exportFramePNG(timecode, args.requests[index].output_stem);
-            frames.push({time_ticks: actual, timecode: timecode});
+            frames[index] = {time_ticks: actual, timecode: timecode};
         }
     } catch (error) {
         failure = "frame_export_failed";
@@ -56,6 +57,6 @@ ExtendJSON.stringify((function (args) {
         }
     }
     if (!restored) return {failure: "frame_playhead_restore_failed"};
-    if (failure) return {failure: failure, details: {frame_index: frames.length + 1}};
+    if (failure) return {failure: failure, details: {frame_index: index + 1}};
     return {project_id: project.documentID, sequence_id: sequence.sequenceID, frames: frames};
 })(ExtendJSON.parse(decodeURIComponent("__TOOL_ARGUMENTS__"))));

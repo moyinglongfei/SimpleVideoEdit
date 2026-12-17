@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .clip import EffectClipArgs
+from .layout import LayoutReference
 from .pr_element import ElementTargetArgs, Position
 from .pr_project import ProjectEditArgs
 
@@ -54,7 +55,16 @@ class PrKeyframe(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
     time_seconds: float = Field(ge=0, description="从序列起点计时的秒数，自动对齐至最近一帧。")
-    value: float | bool | str | list[float] | Position = Field(description="使用参数查询返回的值类型。位置也可用 {x, y}。")
+    value: float | bool | str | list[float] | Position | None = Field(
+        default=None, description="使用参数查询返回的值类型。位置也可用 {x, y}。",
+    )
+    layout: LayoutReference | None = Field(default=None, description="只用于 property=position，取矩形中心作为此帧的坐标。")
+
+    @model_validator(mode="after")
+    def check_source(self) -> "PrKeyframe":
+        if (self.value is None) == (self.layout is None):
+            raise ValueError("每个关键帧须提供 value 或 layout 中的一项。")
+        return self
 
 
 class AddKeyframesArgs(EffectClipArgs, ProjectEditArgs):
@@ -72,6 +82,8 @@ class AddKeyframesArgs(EffectClipArgs, ProjectEditArgs):
         if self.property is None:
             if self.component_index is None or self.parameter_index is None:
                 raise ValueError("请提供组件编号和参数编号。")
+            if any(keyframe.layout is not None for keyframe in self.keyframes):
+                raise ValueError("layout 仅支持 property=position 的内置位置关键帧。")
             return self
         if self.track_type != "video" or any(field is not None for field in (
             self.component_index, self.parameter_index, self.component_match_name, self.parameter_name,
@@ -80,8 +92,8 @@ class AddKeyframesArgs(EffectClipArgs, ProjectEditArgs):
         for keyframe in self.keyframes:
             value = keyframe.value
             if self.property == "position":
-                if not isinstance(value, Position):
-                    raise ValueError("位置关键帧需要包含 x 和 y。")
+                if keyframe.layout is None and not isinstance(value, Position):
+                    raise ValueError("位置关键帧需要包含 x 和 y，或指定 layout。")
             elif not isinstance(value, float):
                 raise ValueError("缩放、旋转和不透明度关键帧需要数值。")
             elif self.property == "scale_percent" and not 0 < value <= 1000:

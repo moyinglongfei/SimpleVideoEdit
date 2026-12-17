@@ -1,7 +1,7 @@
 // 执行结构编辑，再从标准 DOM 核对片段、效果和转场。
 function editClipOperation(args, target, sequence, found, findClip, readSource, segment) {
     var context = clipOperationContext(args, target, sequence, found);
-    var ticksPerSecond = context.ticksPerSecond, audio = context.audio;
+    var audio = context.audio;
     var clip = context.clip, result = context.result, fail = context.fail, transitionOnTrack = context.transitionOnTrack;
     var qeClip = context.qeClip, clipTimes = context.clipTimes, componentNames = context.componentNames;
     var onTrack = context.onTrack;
@@ -28,13 +28,6 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
         result.effect_name = component.displayName;
         result.component_match_name = component.matchName;
         return result;
-    }
-
-    function timecode(frames, frameTicks) {
-        var fps = Math.round(ticksPerSecond / frameTicks), seconds = Math.floor(frames / fps);
-        function pad(n) { return n < 10 ? "0" + n : String(n); }
-        return pad(Math.floor(seconds / 3600)) + ":" + pad(Math.floor(seconds / 60) % 60) + ":" +
-            pad(seconds % 60) + ":" + pad(frames % fps);
     }
 
     function missingHandle(item, outgoing, required, stillAsset, frame) {
@@ -88,7 +81,7 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
     var original = transitionPositions(transitionObjects(found.track));
     var leftTimes = clipTimes(clip), rightTimes = clipTimes(incoming);
     var ratio = beforeFrames / args.duration_frames;
-    try { incomingQE.addTransition(transition, true, timecode(args.duration_frames, frame), "0", ratio, false, true); }
+    try { incomingQE.addTransition(transition, true, premiereFrameCountTimecode(args.duration_frames, frame), "0", ratio, false, true); }
     catch (error) {}
     var current = transitionObjects(found.track), additions = [];
     for (var id in current) if (!original[id]) additions.push(current[id]);
@@ -108,9 +101,7 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
         // QE 的对齐比例可能少算一帧，用标准 DOM 命中精确的起止 ticks。
         if (!correctSpan(applied)) {
             try {
-                var startTime = new Time(), endTime = new Time();
-                startTime.ticks = String(expectedStart);
-                endTime.ticks = String(expectedEnd);
+                var startTime = premiereTimeFromTicks(expectedStart), endTime = premiereTimeFromTicks(expectedEnd);
                 if (Number(applied.end.ticks) <= expectedStart) applied.end = endTime;
                 applied.start = startTime;
                 applied.end = endTime;

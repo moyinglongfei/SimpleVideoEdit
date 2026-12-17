@@ -1,98 +1,22 @@
 import logging
 import re
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from core.workspace import get_current_workspace, require_workspace_project_id
+from service.workspace import get_current_workspace, require_workspace_project_id
 from database.connection import DatabaseError
-from exceptions import PremiereError, WorkspaceProjectNotFound
+from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
 from model.pr_element import NativePlacementArgs
 from model.pr_project import ProjectArgs, ProjectEditArgs
 from model.tool import BatchToolArgs
-from service.pr.adapters.index import backend_scope
-from service.pr.adapters.pymiere.connection import BatchEditSession, batch_edit_scope
-from service.pr.project import autosave_project, changes_since, read_snapshot, refresh_project, sync_project
+from service.pr.project.batch import BatchEditRun
 
-from .operation_log import log_batch_steps, log_tool_arguments, log_tool_result, record_operation, record_project_path
+from .operation_log import log_batch_steps, log_tool_arguments, log_tool_result, record_operation
 
 _logger = logging.getLogger(__name__)
 _REFERENCE = re.compile(r"(0|[1-9][0-9]*)\.([^.]+(?:\.[^.]+)*)")
-
-
-class BatchEditRun:
-    """共享同一工程中的前置检查、保存和版本落库。"""
-
-    def __init__(self, target: dict[str, str], current: dict, execute: Callable[[str, BaseModel], dict],
-                 version_conflict: Callable[[str, int], PremiereError]) -> None:
-        self.target = target
-        self.version = current["edit_version"]
-        self.session = BatchEditSession(target, current["fingerprint"], current["active_sequence_id"],
-                                        current.get("clip_sources", {}))
-        self._execute = execute
-        self._version_conflict = version_conflict
-        self.changed = False
-        self.unconfirmed = False
-        self.element_metadata: list[dict] = []
-
-    def invoke(self, name: str, inputs: BaseModel) -> dict:
-        attempts = self.session.attempts
-        with backend_scope(selected="pymiere"), batch_edit_scope(self.session):
-            try:
-                result = self._execute(name, inputs)
-            except PremiereError as error:
-                if error.code == "project_changed":
-                    refresh_project(self.target)
-                    raise self._version_conflict(self.target["project_id"], self.version) from error
-                self.unconfirmed = error.code == "rollback_failed" or error.status >= 500 and self.session.attempts > attempts
-                raise
-            except Exception:
-                self.unconfirmed = self.session.attempts > attempts
-                raise
-
-        result.pop("_element", None)
-        result.pop("_revision_snapshot", None)
-        metadata = result.pop("_element_metadata", None)
-        if metadata is not None:
-            self.element_metadata.append(metadata)
-        if result.get("mutation_error"):
-            self.unconfirmed = True
-        elif isinstance(inputs, ProjectEditArgs) and not result.get("unchanged"):
-            self.changed = True
-        if name == "create_sequence" and result.get("sequence_id"):
-            self.session.sequence_id = result["sequence_id"]
-            self.session.clip_sources.clear()
-        return result
-
-    def finish(self, action: str, *, include_changes: bool) -> dict:
-        with backend_scope(selected="pymiere"):
-            project_id = self.target["project_id"]
-            result = {"project_id": project_id, "edit_version": self.version}
-            if not (self.changed or self.session.attempts or self.session.save_requested):
-                return {}
-            record_project_path(Path(self.target["project_path"]))
-            if self.unconfirmed and self.session.save_requested:
-                result.update(saved=False, save_error={"code": "batch_save_deferred",
-                              "message": "部分改动未能确认，已同步实际状态，暂未保存工程。"})
-            elif self.session.save_requested:
-                result.update(autosave_project(self.target, {}))
-            try:
-                snapshot = read_snapshot(self.target)["snapshot"]
-                result["edit_version"] = sync_project(
-                    snapshot, action=action, saved=result.get("saved") is True, record_unchanged=self.changed,
-                    **({"element_metadata": self.element_metadata} if self.element_metadata else {}),
-                )
-                if include_changes:
-                    revisions = changes_since(project_id, self.version)
-                    if revisions is not None:
-                        result["project_changes"] = revisions["changes"]
-            except (PremiereError, OSError, DatabaseError):
-                _logger.exception("批量改动无法同步到工程目录")
-                result.pop("edit_version", None)
-                result["catalog_error"] = "project_catalog_write_failed"
-            return result
 
 
 def _selects_project(name: str, arguments: dict) -> bool:
@@ -177,10 +101,10 @@ def batch_adjust(
     progress: Callable[[int, str | None], None] | None = None,
 ) -> dict:
     """在同一个队列任务中执行批量步骤。"""
-    from .dispatch import PR_TOOLS, dispatch_step, start_batch_edit
+    from .dispatch import PR_BATCH_TOOLS, dispatch_step, start_batch_edit
 
     return _execute_batch(
-        args, models={name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()}, batch_name="batch_adjust",
+        args, models={name: tool.INPUT_MODEL for name, tool in PR_BATCH_TOOLS.items()}, batch_name="batch_adjust",
         invoke=dispatch_step, start_edit=start_batch_edit,
         expected_version=expected_version, include_changes=include_changes, progress=progress,
     )
@@ -256,8 +180,8 @@ def _execute_batch(
                     result = editor.invoke(call.name, inputs)
                 else:
                     result = invoke(call.name, inputs, expected_version=version if edit else None, include_changes=include_changes)
-            except (PremiereError, ValidationError, WorkspaceProjectNotFound, DatabaseError) as cause:
-                if isinstance(cause, PremiereError):
+            except (PremiereError, AfterEffectsError, ValidationError, WorkspaceProjectNotFound, DatabaseError) as cause:
+                if isinstance(cause, (PremiereError, AfterEffectsError)):
                     error = cause
                 elif isinstance(cause, ValidationError):
                     error = _validation_error(cause)

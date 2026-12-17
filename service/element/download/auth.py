@@ -4,6 +4,7 @@ from threading import Lock
 from time import monotonic, time
 from uuid import UUID, uuid4
 
+from core.resource_events import notify_resources
 from exceptions import PremiereError
 from model.pr_element import DownloadMediaArgs
 
@@ -92,6 +93,7 @@ def request_cookie_file(args: DownloadMediaArgs, attempts: list[dict]) -> dict:
         request = _CookieRequest(args, args.url.host, monotonic() + _REQUEST_TTL, "awaiting_cookies",
                                  {"files": [], "attempts": attempts})
         _requests[key] = request
+        notify_resources("downloads")
         return _public(key, request)
 
 
@@ -106,6 +108,8 @@ def list_cookie_requests() -> list[dict]:
         entries = []
         for key, request in reversed(_requests.items()):
             record = _summary(key, request)
+            if request.status != "downloading":
+                record["expires_in"] = max(0, request.expires - monotonic())
             if request.result.get("error"):
                 record["error"] = request.result["error"]
             entries.append(record)
@@ -155,6 +159,7 @@ def accept_cookie_file(key: UUID, raw: bytes) -> tuple[DownloadMediaArgs, bytes]
             raise PremiereError("download_request_not_waiting", 409, "该请求当前没有等待登录信息。")
         cookies = _site_cookies(raw, request.site)
         request.status = "downloading"
+        notify_resources("downloads")
         return request.args, cookies
 
 
@@ -164,6 +169,7 @@ def finish_cookie_request(key: UUID, result: dict) -> None:
         request.status = "completed" if result["downloaded"] else "failed"
         request.expires = monotonic() + _REQUEST_TTL
         request.result = result
+        notify_resources("downloads")
 
 
 def cancel_cookie_request(key: UUID) -> dict:
@@ -172,6 +178,7 @@ def cancel_cookie_request(key: UUID) -> dict:
         if request.status != "awaiting_cookies":
             raise PremiereError("download_request_not_waiting", 409, "该请求当前没有等待登录信息。")
         request.status = "cancelled"
+        notify_resources("downloads")
         request.result = {"downloaded": False, "files": [], "error": {
             "code": "download_request_cancelled", "message": "用户取消了登录补交。",
         }}

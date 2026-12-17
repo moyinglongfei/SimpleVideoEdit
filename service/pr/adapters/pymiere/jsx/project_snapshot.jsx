@@ -135,7 +135,7 @@ function projectSnapshot(project) {
             var transition = {transition_id: item.nodeId, track_type: type, track_number: number, name: item.name,
                 match_name: item.matchName || null, start_ticks: item.start.ticks, end_ticks: item.end.ticks,
                 start_seconds: item.start.seconds, end_seconds: item.end.seconds,
-                duration_frames: frame > 0 ? Math.round((end - start) / frame) : null,
+                duration_frames: frame > 0 ? nearestFrameIndex(end - start, frame) : null,
                 left_clip_id: null, right_clip_id: null, cut_ticks: null, cut_frame: null};
             for (var j = 1; j < parts.length; j++) {
                 var left = parts[j - 1], right = parts[j], cut = Number(left.end_ticks);
@@ -144,7 +144,7 @@ function projectSnapshot(project) {
                     transition.left_clip_id = left.clip_id;
                     transition.right_clip_id = right.clip_id;
                     transition.cut_ticks = left.end_ticks;
-                    transition.cut_frame = frame > 0 ? Math.round((cut - start) / frame) : null;
+                    transition.cut_frame = frame > 0 ? nearestFrameIndex(cut - start, frame) : null;
                     break;
                 }
             }
@@ -177,15 +177,15 @@ function projectSnapshot(project) {
                 var maxOut = Number(source.start_ticks) + Number(part.end_ticks) - Number(part.start_ticks);
                 if (!reversed && maxOut <= 9007199254740991 && maxOut < Number(source.end_ticks)) {
                     source.end_ticks = String(maxOut);
-                    source.end_seconds = maxOut / 254016000000;
+                    source.end_seconds = ticksToSeconds(maxOut);
                 }
                 if (speed > 0 && speed !== 1 && Number(source.end_ticks) * speed <= 9007199254740991) {
                     var originalIn = Math.round(Number(source.start_ticks) * speed);
                     var originalOut = Math.round(Number(source.end_ticks) * speed);
                     source.start_ticks = String(originalIn);
                     source.end_ticks = String(originalOut);
-                    source.start_seconds = originalIn / 254016000000;
-                    source.end_seconds = originalOut / 254016000000;
+                    source.start_seconds = ticksToSeconds(originalIn);
+                    source.end_seconds = ticksToSeconds(originalOut);
                 }
                 part.clip_id = clip.nodeId;
                 parts.push(part);
@@ -238,7 +238,7 @@ function projectSnapshot(project) {
             result.audio_channel_count = settings.audioChannelCount;
             result.audio_channel_type = settings.audioChannelType;
             if (sampleRate && Number(sampleRate.ticks) > 0) {
-                result.audio_sample_rate = Math.round(254016000000 / Number(sampleRate.ticks));
+                result.audio_sample_rate = Math.round(rateFromTicks(Number(sampleRate.ticks)));
             } else if (typeof sampleRate === "number" && sampleRate > 0) {
                 result.audio_sample_rate = sampleRate;
             }

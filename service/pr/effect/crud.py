@@ -11,6 +11,7 @@ from service.pr.adapters.index import element_target, evaluate, execute_element
 from service.pr.adapters.pymiere.connection import current_batch_edit
 from service.pr.adapters.pymiere.elements import indexed_values
 from service.pr.adapters.pymiere.premiere import EFFECTS_SCRIPT
+from service.pr.element.layout import LayoutRectangle, layout_rectangle
 from service.pr.project import autosave_project, sync_project
 from utils.file_names import file_type
 
@@ -82,7 +83,17 @@ def add_transition(args: AddTransitionArgs) -> dict:
 def pr_add_keyframes(args: AddKeyframesArgs) -> dict:
     """为片段的效果或图形图层参数写入关键帧并自动保存。"""
     target = element_target(args, args.clip_id, track_type=args.track_type, allow_internal=True)
-    result = execute_element("keyframes", {**args.model_dump(), **target}, "clip_id")
+    payload = {**args.model_dump(exclude={"keyframes": {"__all__": {"layout"}}}), **target}
+    rectangles: dict[tuple[str, str], LayoutRectangle] = {}
+    for keyframe, item in zip(args.keyframes, payload["keyframes"]):
+        if (layout := keyframe.layout) is not None:
+            key = (layout.script_item_id, layout.layout_id)
+            if key not in rectangles:
+                rectangles[key] = layout_rectangle(layout, target["project_id"], target["sequence_id"])
+            rectangle = rectangles[key]
+            item["value"] = rectangle.center
+            payload["layout_frame"] = {"canvas_width": rectangle.canvas_width, "canvas_height": rectangle.canvas_height}
+    result = execute_element("keyframes", payload, "clip_id")
     if result.get("mutation_error"):
         return result
     result["keyframes"] = indexed_values(result["keyframes"])

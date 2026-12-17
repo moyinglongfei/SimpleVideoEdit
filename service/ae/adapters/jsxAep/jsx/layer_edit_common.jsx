@@ -51,17 +51,17 @@ function setLayerRange(layer, start, end) {
 }
 
 function placementEnd(comp, args, availableSeconds) {
-    var remaining = comp.duration - args.start_seconds;
+    var remaining = comp.duration - args.placement_seconds;
     if (availableSeconds != null) remaining = Math.min(remaining, availableSeconds);
     var duration = args.duration_seconds == null ? remaining : args.duration_seconds;
     if (duration <= 0 || duration > remaining + 1e-7) failProject("ae_layer_range_invalid");
-    return args.start_seconds + Math.min(duration, remaining);
+    return args.placement_seconds + Math.min(duration, remaining);
 }
 
 function applyPlacement(layer, args, end, sourceStart) {
     if (args.layer_name) layer.name = args.layer_name;
-    layer.startTime = args.start_seconds - sourceStart;
-    setLayerRange(layer, args.start_seconds, end);
+    layer.startTime = args.placement_seconds - sourceStart;
+    setLayerRange(layer, args.placement_seconds, end);
     var writes = transformWrites(layer, args.transform);
     for (var i = 0; i < writes.length; i++) writes[i].property.setValue(writes[i].value);
     if (layerId(layer) === null) failProject("ae_layer_id_unavailable");

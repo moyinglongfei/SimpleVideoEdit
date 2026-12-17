@@ -1,18 +1,19 @@
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
-from core.script_events import script_events
-from core.workspace import require_workspace_project_id
+from core.resource_events import resource_events
 from database.connection import DatabaseError
-from database.repositories import ae_effects, ae_projects, scripts
+from database.repositories import ae_effects, ae_projects, scene_layouts
 from exceptions import PremiereError
+from model.layout import SaveSceneLayoutArgs
 from model.script import ScriptItemPatch
 from model.workspace import ProjectType
 from service.pr.effect import list_effects
 from service.pr.project import changes_since, get_project_details, pr_list_projects
 from service.script.crud import patch_project_item
+from service.workspace import get_workspace_scripts, require_workspace_project_id
 
 
 router = APIRouter()
@@ -21,14 +22,15 @@ router = APIRouter()
 @router.get("/api/workspace/scripts")
 def current_workspace_scripts() -> dict:
     try:
-        return scripts.workspace_scripts()
+        return get_workspace_scripts()
     except (OSError, DatabaseError) as error:
         raise HTTPException(503, "暂时无法读取工作间脚本。") from error
 
 
-@router.get("/api/script-events")
-async def watch_scripts() -> StreamingResponse:
-    return StreamingResponse(script_events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+@router.get("/api/events")
+async def watch_resources() -> StreamingResponse:
+    return StreamingResponse(resource_events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.patch("/api/scripts/{project_type}/{project_id}/items/{script_item_id}")
@@ -39,6 +41,37 @@ def patch_script_item(project_type: ProjectType, project_id: str, script_item_id
         raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
     except (OSError, DatabaseError) as error:
         raise HTTPException(503, "暂时无法保存脚本条目。") from error
+
+
+@router.get("/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout")
+def script_item_layout(project_type: ProjectType, project_id: str, script_item_id: str) -> dict:
+    try:
+        return scene_layouts.get_item_layout(project_type, project_id, script_item_id)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from error
+    except DatabaseError as error:
+        raise HTTPException(503, "暂时无法读取画面布局。") from error
+
+
+@router.put("/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout")
+def save_script_item_layout(project_type: ProjectType, project_id: str, script_item_id: str, layout: SaveSceneLayoutArgs) -> dict:
+    try:
+        return scene_layouts.save_item_layout(project_type, project_id, script_item_id, layout)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from error
+    except DatabaseError as error:
+        raise HTTPException(503, "暂时无法保存画面布局。") from error
+
+
+@router.post("/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout/{action}")
+def restore_script_item_layout(project_type: ProjectType, project_id: str, script_item_id: str,
+                               action: Literal["undo", "redo"], revision: Annotated[str, Body(embed=True)]) -> dict:
+    try:
+        return scene_layouts.restore_item_layout(project_type, project_id, script_item_id, revision, action)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from error
+    except DatabaseError as error:
+        raise HTTPException(503, "暂时无法恢复画面布局。") from error
 
 
 @router.get("/api/projects")

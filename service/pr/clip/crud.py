@@ -10,13 +10,17 @@ from service.pr.project import autosave_project, sync_project
 from service.pr.adapters.index import element_target, execute_element
 from service.pr.adapters.pymiere.connection import current_batch_edit
 from service.pr.adapters.pymiere.elements import indexed_values
+from service.pr.element.layout import layout_rectangle
 from utils.file_names import file_type
 
 
 def _edit_clip(operation: str, args: ClipEditArgs | MoveClipTrackArgs | EditClipPropertiesArgs) -> dict:
     track_type = "video" if isinstance(args, EditClipPropertiesArgs) else args.track_type
     target = element_target(args, args.clip_id, track_type=track_type, allow_internal=True)
-    payload = {**args.model_dump(), **target, "track_type": track_type}
+    payload = {**args.model_dump(exclude={"layout"}), **target, "track_type": track_type}
+    if isinstance(args, EditClipPropertiesArgs) and args.layout is not None:
+        rectangle = layout_rectangle(args.layout, target["project_id"], target["sequence_id"])
+        payload["layout_rectangle"] = rectangle.placement()
     if isinstance(args, SetClipSpeedArgs):
         payload["source_is_still"] = file_type(Path(target["source_path"] or "")) == "image"
     result = execute_element(operation, payload, "clip_id")

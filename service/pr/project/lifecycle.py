@@ -40,7 +40,7 @@ def _activate(path: Path, project_id: str | None) -> dict:
 
 def pr_open_project(args: OpenProjectArgs) -> dict:
     """打开或激活工程，并读取可供编辑的实时上下文。"""
-    from core.workspace import require_workspace_project_id
+    from service.workspace import require_workspace_project_id
 
     project_id = args.project_id
     if args.project_path is None:
@@ -84,7 +84,7 @@ def _sync_saved(project: dict, snapshot: dict | None) -> None:
 
 def pr_close_project(args: ProjectArgs) -> dict:
     """先保存再关闭工作间的工程，并保留工作间关联。"""
-    from core.workspace import require_workspace_project_id
+    from service.workspace import require_workspace_project_id
 
     project_id = require_workspace_project_id(args.project_id)
     path = registered_project_path(project_id)

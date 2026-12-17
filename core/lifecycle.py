@@ -9,11 +9,11 @@ from exceptions import AfterEffectsError, PremiereError
 from service.ae.project.observer import observer as ae_observer
 from service.element.download.cookie.youtube import stop_login
 from service.pr.project.observer import observer as pr_observer
+from service.workspace import restore_workspace
 from tools.runtime.operation_log import record_operation
 
 from .instance import backend_instance
 from .operations import operation_queue
-from .workspace import restore_workspace
 
 _logger = logging.getLogger(__name__)
 

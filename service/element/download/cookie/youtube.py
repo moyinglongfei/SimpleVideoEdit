@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import httpx
 from playwright.async_api import Cookie, Error as PlaywrightError, async_playwright
 
+from core.resource_events import notify_resources
 from core.operations import operation_queue
 from database.connection import DatabaseError
 from database.repositories import download_credentials
@@ -153,6 +154,7 @@ async def _read_from_tab(endpoint: str, target_id: str) -> bytes:
 def _browser_ready(login: _Login) -> None:
     if login.status == "opening":
         login.status = "awaiting_confirmation"
+        notify_resources("youtube")
 
 
 async def _capture(login: _Login, backend_loop: asyncio.AbstractEventLoop) -> bytes | None:
@@ -221,13 +223,16 @@ async def _run_login(login: _Login) -> None:
         contents = await asyncio.to_thread(_capture_in_thread, login, asyncio.get_running_loop())
         if contents is None:
             login.status = "cancelled"
+            notify_resources("youtube")
             return
         await asyncio.to_thread(lambda: download_credentials.save_credential(_PROVIDER, encrypt_cookies(contents)))
     except Exception as error:
         if login.status == "cancelling":
             login.status = "cancelled"
+            notify_resources("youtube")
             return
         login.status = "failed"
+        notify_resources("youtube")
         if isinstance(error, PremiereError):
             login.message = str(error)
         else:
@@ -241,6 +246,7 @@ async def _run_login(login: _Login) -> None:
 
             args, scoped = accept_cookie_file(request_id, contents)
             login.status = "retrying_download"
+            notify_resources("youtube")
             await operation_queue.submit(
                 "download_media", lambda: retry_with_cookies(request_id, args, scoped, youtube_browser_cookies=True),
                 lane="local", source="download_login",
@@ -249,6 +255,7 @@ async def _run_login(login: _Login) -> None:
         login.message = "已保存 YouTube 登录。原下载请求暂时无法重试，请重新发起下载。"
     finally:
         login.status = "completed"
+        notify_resources("youtube")
 
 
 def _public(login: _Login) -> dict:
@@ -273,6 +280,7 @@ def start_login(request_id: UUID | None) -> dict:
     login = _Login(request_id)
     login.task = asyncio.create_task(_run_login(login), name="youtube-login")
     _login = login
+    notify_resources("youtube")
     return _public(login)
 
 
@@ -284,6 +292,7 @@ def decide_login(session_id: UUID, confirmed: bool) -> dict:
     if login.status not in allowed:
         raise PremiereError("youtube_login_not_ready", 409, "该 YouTube 登录当前不能执行此操作。")
     login.status = "saving" if confirmed else "cancelling"
+    notify_resources("youtube")
     login.decision.set_result(confirmed)
     return _public(login)
 
@@ -294,6 +303,7 @@ def forget_credential() -> dict:
         raise PremiereError("youtube_login_active", 409, "请先结束当前 YouTube 登录流程。")
     download_credentials.delete_credential(_PROVIDER)
     _login = None
+    notify_resources("youtube")
     return {"credential_updated_at": None, "session": None}
 
 
@@ -305,3 +315,4 @@ async def stop_login() -> None:
             _login.decision.set_result(False)
         await _login.task
     _login = None
+    notify_resources("youtube")

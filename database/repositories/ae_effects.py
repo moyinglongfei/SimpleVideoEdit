@@ -4,7 +4,7 @@ from ..models import utc_timestamp
 
 def replace_effects(ae_version: str, effects: list[dict]) -> str:
     now = utc_timestamp()
-    with write_connection() as connection:
+    with write_connection("effects:ae") as connection:
         connection.execute("DELETE FROM ae_effect")
         connection.executemany("""
             INSERT INTO ae_effect (match_name, display_name, category, effect_version, ae_version, synced_at)

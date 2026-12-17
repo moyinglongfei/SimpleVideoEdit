@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from .ae_project import CompId, SwitchCompositionArgs
 
@@ -38,7 +38,10 @@ class LayerArgs(SwitchCompositionArgs):
 
 class PlaceLayerArgs(SwitchCompositionArgs):
     layer_name: str | None = Field(default=None, pattern=r"\S")
-    start_seconds: NonnegativeSeconds = Field(default=0, description="从合成起点算起的放置时间。")
+    placement_seconds: NonnegativeSeconds = Field(
+        default=0, validation_alias=AliasChoices("placement_seconds", "start_seconds"),
+        description="从合成起点算起的放置时间，单位为秒。",
+    )
     duration_seconds: PositiveSeconds | None = Field(default=None, description="省略时使用合成和源素材范围内的剩余时长。")
     transform: LayerTransformArgs | None = None
 

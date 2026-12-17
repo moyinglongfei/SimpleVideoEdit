@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
 
+from .layout import LayoutReference
 from .pr_project import ProjectArgs, ProjectEditArgs
 
 
@@ -24,8 +25,17 @@ class ElementArgs(ElementTargetArgs, ProjectEditArgs):
 
     position: Position | None = Field(default=None, description="画面中的锚点位置，画面中心为 (0.5, 0.5)。")
     scale_percent: float | None = Field(default=None, gt=0, le=1000, description="等比缩放，100 为原始尺寸。")
+    layout: LayoutReference | None = Field(
+        default=None, description="按脚本条目的矩形区域居中并等比缩放，替代 position 和 scale_percent。",
+    )
     rotation_degrees: float | None = Field(default=None, description="旋转角度，单位为度。")
     opacity_percent: float | None = Field(default=None, ge=0, le=100, description="不透明度，100 为完全可见。")
+
+    @model_validator(mode="after")
+    def check_layout(self) -> "ElementArgs":
+        if self.layout is not None and (self.position is not None or self.scale_percent is not None):
+            raise ValueError("layout 会自动计算位置与缩放，请省略 position 和 scale_percent。")
+        return self
 
 
 class PlacementArgs(ElementArgs):
@@ -160,12 +170,17 @@ class PlaceTextArgs(NativeVideoPlacementArgs):
     font_family: AssetDescription | None = Field(default=None, description="可选字体名称，可使用已安装字体的 PostScript 名称。")
     font_size: float | None = Field(default=None, ge=1, allow_inf_nan=False, description="直接设置 Premiere 原生字号，未指定字号或区域时使用 72。")
     fit_box: TextFitBox | None = Field(default=None, description="按序列画面的宽高百分比估算字号，保留原有换行。")
+    layout: LayoutReference | None = Field(
+        default=None, description="按脚本条目的矩形区域居中文字并估算字号，替代 position、font_size 和 fit_box。",
+    )
     scale_percent: float | None = Field(default=None, gt=0, le=4000, description="文字图层的等比缩放，100 为原始视觉大小。")
     rotation_degrees: float | None = Field(default=None, ge=-32768, le=32767, description="文字图层的旋转角度，单位为度。")
     opacity_percent: float | None = Field(default=None, ge=0, le=100, description="文字图层的不透明度，100 为完全可见。")
 
     @model_validator(mode="after")
     def choose_size(self) -> "PlaceTextArgs":
+        if self.layout is not None and any(value is not None for value in (self.position, self.font_size, self.fit_box)):
+            raise ValueError("layout 会自动计算文字位置与字号，请省略 position、font_size 和 fit_box。")
         if self.font_size is not None and self.fit_box is not None:
             raise ValueError("请在 font_size 和 fit_box 中选择一项。")
         return self

@@ -41,10 +41,9 @@ return projectOperation(function () {
         if (!(frameStep > 0 && requested >= 0 && requested < comp.duration)) {
             return {failure: "ae_frame_out_of_range", details: {frame_index: i + 1}};
         }
-        var number = Math.min(Math.ceil(comp.duration / frameStep - 1e-7) - 1, Math.floor(requested / frameStep + 1e-7));
-        var seconds = number * frameStep;
-        frames.push({frame_number: number, time_seconds: seconds,
-            timecode: timeToCurrentFormat(seconds + comp.displayStartTime, comp.frameRate, false)});
+        var frame = aeCoveringFrame(requested, comp.duration, frameStep);
+        frame.timecode = timeToCurrentFormat(frame.time_seconds + comp.displayStartTime, comp.frameRate, false);
+        frames.push(frame);
     }
 
     app.beginSuppressDialogs();

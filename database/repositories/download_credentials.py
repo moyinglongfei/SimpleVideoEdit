@@ -20,7 +20,7 @@ def credential_updated_at(provider: str) -> str | None:
 
 def save_credential(provider: str, ciphertext: bytes) -> None:
     now = utc_timestamp()
-    with write_connection() as connection:
+    with write_connection("youtube") as connection:
         connection.execute(
             """
             INSERT INTO download_credentials (provider, cookie_ciphertext, created_at, updated_at)
@@ -34,5 +34,5 @@ def save_credential(provider: str, ciphertext: bytes) -> None:
 
 
 def delete_credential(provider: str) -> None:
-    with write_connection() as connection:
+    with write_connection("youtube") as connection:
         connection.execute("DELETE FROM download_credentials WHERE provider = ?", (provider,))

@@ -14,7 +14,8 @@ def main(argv: list[str] | None = None) -> None:
     options = parser.parse_args(argv)
     try:
         with backend_launcher():
-            uvicorn.run("core.api:app", host=options.host, port=options.port, reload=options.reload, workers=1)
+            uvicorn.run("core.api:app", host=options.host, port=options.port, reload=options.reload, workers=1,
+                        timeout_graceful_shutdown=15)
     except BackendAlreadyRunning as error:
         parser.exit(1, f"{error}\n")
 

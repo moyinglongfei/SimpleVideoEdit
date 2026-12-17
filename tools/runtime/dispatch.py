@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.operations import Lane
-from core.workspace import bind_current_workspace_project, get_current_workspace, require_workspace_project_id
+from service.workspace import bind_current_workspace_project, get_current_workspace, require_workspace_project_id
 from database.connection import DatabaseError
 from exceptions import PremiereError, WorkspaceProjectNotFound
 from exceptions.premiere_tools import READ_PROJECT_FAILURES, READ_PROJECT_PATH_MISMATCH
@@ -30,7 +30,12 @@ from service.pr.project import (
     pr_activate_project, changes_since, read_snapshot, refresh_project, registered_project_path, sync_project,
     version_conflict,
 )
+from service.pr.project.batch import BatchEditRun
 
+from ..common import (
+    create_script, edit_script_item, edit_script_item_layout, get_queue_status, list_operations,
+    read_script_item_layout, read_workspace,
+)
 from ..ae import add_effect as add_effect
 from ..ae import add_keyframes as ae_add_keyframes
 from ..ae import apply_animation_preset as apply_animation_preset
@@ -40,11 +45,9 @@ from ..ae import close_project as ae_close_project
 from ..ae import copy_layer as copy_layer
 from ..ae import create_composition as create_composition
 from ..ae import create_project as ae_create_project
-from ..ae import create_script as ae_create_script
 from ..ae import delete_project as delete_project
 from ..ae import delete_layer as delete_layer
 from ..ae import delete_effect as delete_effect
-from ..ae import edit_script_item as ae_edit_script_item
 from ..ae import edit_path as edit_path
 from ..ae import list_projects as list_projects
 from ..ae import list_eases as list_eases
@@ -69,43 +72,47 @@ from ..ae import update_effect as update_effect
 from ..ae import update_layer as update_layer
 from ..pr import (
     add_clip_effect, add_keyframes, add_transition, analyze_audio, analyze_media, batch_adjust, capture_frame, close_project, copy_clip, create_project,
-    create_script, create_sequence, cut_clip, delete_clip, download_media, edit_clip_properties, edit_script_item, export_sequence, get_queue_status,
+    create_sequence, cut_clip, delete_clip, download_media, edit_clip_properties, export_sequence,
     move_clip, move_clip_to_track, open_project,
     organize_assets, place_adjustment_layer, place_audio, place_image, place_subtitle, place_text, place_video, read_clip, read_effect_parameters,
     quit_app, read_effects, read_project, register_element, restart_app, save_project, set_clip_speed, start_app, switch_project, switch_sequence,
 )
 
-from .batch import BatchEditRun, needs_initial_version
+from .batch import needs_initial_version
 
 PR_TOOLS = {
     tool.NAME: tool
     for tool in (
-        create_project, switch_project, read_project, read_effects, read_effect_parameters, create_sequence, switch_sequence, capture_frame, export_sequence, get_queue_status,
+        create_project, switch_project, read_project, read_effects, read_effect_parameters, create_sequence, switch_sequence, capture_frame, export_sequence,
         open_project, close_project, start_app, quit_app, restart_app,
         organize_assets, place_image, place_video, place_audio, read_clip, move_clip, move_clip_to_track, cut_clip, set_clip_speed,
         edit_clip_properties, copy_clip, delete_clip, add_keyframes, add_clip_effect, add_transition, save_project,
-        register_element, download_media, analyze_media, analyze_audio, create_script, edit_script_item, place_text, place_subtitle, place_adjustment_layer, batch_adjust,
+        register_element, download_media, analyze_media, analyze_audio, place_text, place_subtitle, place_adjustment_layer, batch_adjust,
     )
 }
 AE_TOOLS = {tool.NAME: tool for tool in (
     ae_start_app, ae_quit_app, ae_open_project, ae_close_project, ae_create_project,
     ae_read_project, list_projects, update_project, ae_save_project, delete_project,
-    ae_create_script, ae_edit_script_item,
     create_composition, switch_composition, ae_capture_frame, place_precomposition, precompose_layers,
     place_element, place_mask, edit_path, read_layer, update_layer, copy_layer, move_layer, delete_layer,
     ae_read_effects, ae_read_effect_parameters, add_effect, update_effect, delete_effect,
     read_animation_presets, apply_animation_preset, apply_puppet_pins,
     list_eases, read_keyframe_properties, ae_add_keyframes,
 )}
-TOOLS = PR_TOOLS | AE_TOOLS
+COMMON_TOOLS = {tool.NAME: tool for tool in (
+    create_script, edit_script_item,
+    read_script_item_layout, edit_script_item_layout, get_queue_status, read_workspace, list_operations,
+)}
+PR_BATCH_TOOLS = PR_TOOLS | {tool.NAME: tool for tool in (create_script, edit_script_item, get_queue_status)}
+TOOLS = PR_TOOLS | AE_TOOLS | COMMON_TOOLS
 AE_PROJECT_EDITS = frozenset(tool.NAME for tool in (
     update_project, ae_save_project, create_composition, place_precomposition, precompose_layers,
     place_element, place_mask, edit_path, update_layer, copy_layer, move_layer, delete_layer,
     add_effect, update_effect, delete_effect, apply_animation_preset, apply_puppet_pins, ae_add_keyframes,
 ))
-_LOCAL_TOOLS = {analyze_audio.NAME, analyze_media.NAME, download_media.NAME, create_script.NAME,
-                edit_script_item.NAME, ae_create_script.NAME, ae_edit_script_item.NAME, list_projects.NAME,
-                register_element.NAME, get_queue_status.NAME}
+_LOCAL_TOOLS = set(COMMON_TOOLS) | {
+    analyze_audio.NAME, analyze_media.NAME, download_media.NAME, list_projects.NAME, register_element.NAME,
+}
 _LIFECYCLE_TOOLS = {close_project.NAME, start_app.NAME, quit_app.NAME, restart_app.NAME}
 _SHORT_TIMEOUT_TOOLS = {
     "pr_read_project", "pr_read_effects", "pr_read_effect_parameters", "read_clip",
@@ -115,7 +122,7 @@ _logger = logging.getLogger(__name__)
 
 
 def batch_needs_initial_version(arguments: dict) -> bool:
-    return needs_initial_version(arguments.get("calls"), {name: tool.INPUT_MODEL for name, tool in PR_TOOLS.items()})
+    return needs_initial_version(arguments.get("calls"), {name: tool.INPUT_MODEL for name, tool in PR_BATCH_TOOLS.items()})
 
 
 def tool_uses_premiere(name: str, arguments: dict) -> bool:

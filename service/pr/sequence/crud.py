@@ -2,14 +2,16 @@ from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from service.workspace import set_current_target
 from exceptions import PremiereError
 from exceptions.premiere_tools import CAPTURE_FRAME_FAILURES, CREATE_SEQUENCE_FAILURES, SWITCH_SEQUENCE_FAILURES
 from model.sequence import PrCaptureFrameArgs, CreateSequenceArgs, SwitchSequenceArgs
 from service.pr.project import autosave_project
 from service.pr.adapters.index import evaluate, get_workspace_project
+from service.pr.adapters.pymiere.elements import indexed_values
 from service.pr.adapters.pymiere.premiere import CAPTURE_FRAME_SCRIPT, CREATE_SEQUENCE_SCRIPT, SWITCH_SEQUENCE_SCRIPT
 from utils.frame_preview import compose_frames, read_exported_frame
-from utils.time import FRAME_RATES, TICKS_PER_SECOND, seconds_to_ticks
+from utils.time import FRAME_RATES, rate_to_ticks, seconds_to_ticks, ticks_to_seconds
 
 
 def create_sequence(args: CreateSequenceArgs) -> dict:
@@ -19,8 +21,8 @@ def create_sequence(args: CreateSequenceArgs) -> dict:
     numerator, denominator, time_display = FRAME_RATES[args.frame_rate]
     if args.drop_frame:
         time_display -= 1
-    frame_ticks = TICKS_PER_SECOND * denominator // numerator
-    sample_ticks = TICKS_PER_SECOND // args.audio_sample_rate
+    frame_ticks = rate_to_ticks(numerator, denominator)
+    sample_ticks = rate_to_ticks(args.audio_sample_rate)
     frame_size = f"0,0,{args.width},{args.height}"
 
     with TemporaryDirectory(prefix="simplevideoedit-") as directory:
@@ -72,10 +74,12 @@ def create_sequence(args: CreateSequenceArgs) -> dict:
 def switch_sequence(args: SwitchSequenceArgs) -> dict:
     """打开指定时间轴并确认活动序列。"""
     project = get_workspace_project(args.project_id)
-    return evaluate(
+    result = evaluate(
         SWITCH_SEQUENCE_SCRIPT, {**project, "sequence_id": args.sequence_id},
         "active_sequence_id", SWITCH_SEQUENCE_FAILURES, timeout=(1, 4),
     )
+    set_current_target("pr", project["project_id"], result["active_sequence_id"])
+    return result
 
 
 def pr_capture_frame(args: PrCaptureFrameArgs) -> dict:
@@ -95,8 +99,8 @@ def pr_capture_frame(args: PrCaptureFrameArgs) -> dict:
                 "frames", CAPTURE_FRAME_FAILURES, timeout=(1, 50 if len(times) > 1 else 30),
             )
             frames = [
-                {**frame, "time_seconds": int(frame["time_ticks"]) / TICKS_PER_SECOND}
-                for _, frame in zip(times, result.pop("frames"), strict=True)
+                {**frame, "time_seconds": ticks_to_seconds(frame["time_ticks"])}
+                for _, frame in zip(times, indexed_values(result.pop("frames")), strict=True)
             ]
             if len(stems) == 1:
                 png, width, height = read_exported_frame(stems[0])

@@ -5,7 +5,7 @@ from ..models import utc_timestamp
 def replace_effects(premiere_version: str, video_effects: list[str], video_transitions: list[str]) -> str:
     """在同一事务中替换两类效果，返回同步时间。"""
     synced_at = utc_timestamp()
-    with write_connection() as connection:
+    with write_connection("effects:pr") as connection:
         connection.execute("DELETE FROM pr_effect")
         connection.executemany(
             "INSERT INTO pr_effect (category, name, premiere_version, synced_at) VALUES (?, ?, ?, ?)",

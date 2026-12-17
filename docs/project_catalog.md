@@ -57,11 +57,56 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `text` | `TEXT NOT NULL` | 台词、画面文字或制作说明。 |
 | `type` | `TEXT NOT NULL` | 自定义条目类型，例如快速字幕、间隔、展示图片。 |
 | `start_seconds`、`end_seconds` | `REAL NOT NULL` | 条目在整份脚本中的起止秒数。 |
-| `start_ticks`、`end_ticks` | `TEXT NOT NULL` | 起止 ticks 的十进制文本，与 PR 片段采用相同单位。 |
-| `audio_element_ids_json` | `TEXT NOT NULL` | 引用的工程音频素材 ID 数组。 |
-| `other_element_ids_json` | `TEXT NOT NULL` | 引用的其他工程素材 ID 数组。 |
+| `start_ticks`、`end_ticks` | `TEXT NOT NULL` | 内部计时用的十进制 ticks，与 PR 片段采用相同单位。 |
+| `audio_element_ids_json`、`other_element_ids_json` | `TEXT NOT NULL` | 已保存的历史计划素材，读取时分别作为 `planned_audio_element_ids`、`planned_other_element_ids` 返回。新条目留空。 |
+| `scene_layout_id` | `TEXT` | 该条目使用的画面布局 ID，关联 `scene_layout`。删除画面布局时清空此字段。 |
+| `timeline_id` | `TEXT` | 可选的素材时间轴。由脚本所属工程类型解析为 PR 序列 ID 或 AE 合成 ID。API 中 AE ID 是整数。 |
 
-时间从零开始跨章节累加。修改时长时，更新该条及所有后续条目的时间。素材 ID 对应 `element.element_id`，关联工程须与脚本所属工程一致。
+时间从零开始跨章节累加。修改时长时，更新该条及所有后续条目的时间。API 返回 `placement_seconds`、`start_seconds`、`end_seconds` 和 `duration_seconds`。其中 `placement_seconds` 等于条目起点，可直接用于 PR、AE 放置工具。
+
+读取时按目标时间轴上的实际片段或图层与条目时间重叠来计算 `audio_element_ids` 和 `other_element_ids`。一个素材可关联多个条目，同一条目里去重。时间区间包含起点、排除结束点。未指定 `timeline_id` 时，优先采用条目布局关联的同工程序列或合成，其次使用工程里唯一的时间轴。有多个候选时请指定时间轴。AE 只统计外部文件素材。放置、移动、裁切和删除后的引用随快照同步更新。
+
+# 布局表 `layout`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `layout_id` | `TEXT PRIMARY KEY NOT NULL` | 布局 ID。 |
+| `scene_layout_id` | `TEXT` | 所属画面布局，删除画面时级联删除区域。 |
+| `layer_order` | `INTEGER` | 图层顺序，按提交列表从 1 开始编号，同一画面内唯一。MCP 脚本上下文按该字段索引区域。 |
+| `name` | `TEXT NOT NULL` | 布局名称。 |
+| `vertices_json` | `TEXT NOT NULL` | 按顺序排列的顶点坐标，格式为 `[[x, y], ...]`，坐标可为小数。 |
+| `center_x`、`center_y` | `REAL NOT NULL DEFAULT 0` | 区域中心的画布像素坐标，随顶点写入或编辑时计算。采用多边形的有向面积质心，面积退化或结果超出外接矩形时取顶点坐标的算术平均值。 |
+| `vertex_count` | `INTEGER` | 根据 `vertices_json` 的数组长度自动生成并存储。更新顶点时会同步更新。 |
+
+# 画面布局表 `scene_layout`
+
+一条记录代表一套画面布局。脚本条目用 `script_items.scene_layout_id` 选择布局，同一套布局可供多个条目使用。
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `scene_layout_id` | `TEXT PRIMARY KEY NOT NULL` | 画面布局 ID。 |
+| `project_id` | `TEXT NOT NULL` | 画布所属工程 ID。 |
+| `comp_id` | `INTEGER` | AE 画布。与 `project_id` 一起关联 `composition`。 |
+| `sequence_id` | `TEXT` | PR 画布。与 `project_id` 一起关联 `sequence`。 |
+
+`comp_id` 和 `sequence_id` 必须恰好填写一项。画面宽高从对应合成或序列读取。删除画布时会删除对应的画面布局和明细，并解除脚本条目的关联。
+
+旧库迁移时，重复引用的区域会按引用分别保存，首条保留原 ID。未关联画面的旧区域保留，画面 ID 和图层顺序均为空。
+
+读取脚本时，已关联的条目附带 `scene_layout`，包含画布尺寸和有序的布局区域。通过后端写入画面布局、图层顺序或区域顶点后，提交成功才触发脚本通知。工作间脚本中的布局变化会随 MCP 脚本资源和工具差异返回。
+
+## 布局历史表 `layout_history`
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `scene_layout_id` | `TEXT NOT NULL` | 所属画面布局。共享该布局的条目共用历史，删除布局时级联清除。 |
+| `step` | `INTEGER NOT NULL` | 从 1 开始的保存顺序。 |
+| `is_redo` | `INTEGER NOT NULL` | 0 表示可撤销，1 表示可重做。与画面布局 ID、保存顺序组成主键。 |
+| `snapshot_json` | `TEXT NOT NULL` | 画布引用及所有区域的 ID、名称、顶点和图层顺序。恢复时重新计算中心点。 |
+
+每次保存有效改动时记录上一个状态并清除重做记录。新布局的初始状态是所选画布上的空区域列表。撤销取可撤销记录中最大的一步，重做取可重做记录中最小的一步。恢复时用当前状态替换该步的快照并翻转 `is_redo`，整个操作在同一事务内完成。
+
+布局接口返回 `can_undo`、`can_redo`。向条目的 `layout/undo` 或 `layout/redo` 发送 POST 请求，请求体为 `{"revision":"当前版本"}`。版本冲突返回 409，无可用历史或原画布已失效时返回 422。
 
 # AE 工程版本表 `ae_project_revisions`
 

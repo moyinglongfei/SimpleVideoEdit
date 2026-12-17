@@ -38,11 +38,19 @@ class QueueStatusArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ListOperationsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(default=30, ge=1, le=100)
+    before_id: int | None = Field(default=None, ge=1)
+
+
 __all__ = [
     "BatchCall",
     "BatchTaskArgs",
     "BatchTaskStatusArgs",
     "BatchToolArgs",
     "LegacyVersion",
+    "ListOperationsArgs",
     "QueueStatusArgs",
 ]

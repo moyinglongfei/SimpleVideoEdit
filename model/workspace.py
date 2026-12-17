@@ -19,9 +19,15 @@ class WorkspaceProject(BaseModel):
 class CreateWorkspace(WorkspaceProject):
     pass
 
+
+class ReadWorkspaceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 __all__ = [
     "CreateWorkspace",
     "ProjectId",
     "ProjectType",
+    "ReadWorkspaceArgs",
     "WorkspaceProject",
 ]

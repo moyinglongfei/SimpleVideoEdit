@@ -112,7 +112,7 @@ def save_project(path: Path, snapshot: dict, *, action: str | None = None) -> di
     now = utc_timestamp()
     raw = json.dumps(snapshot, ensure_ascii=True, sort_keys=True)
     with write_connection() as connection:
-        prior = connection.execute("SELECT edit_version, snapshot_json FROM ae_project WHERE path_key=?",
+        prior = connection.execute("SELECT edit_version, snapshot_json, saved_at FROM ae_project WHERE path_key=?",
                                    (path_key,)).fetchone()
         current = _version_content(snapshot)
         base_version = prior["edit_version"] if prior else 0
@@ -131,6 +131,8 @@ def save_project(path: Path, snapshot: dict, *, action: str | None = None) -> di
             RETURNING *
         """, (uuid4().hex, path.stem, str(path), path_key, created_at or now, now, saved_at, raw, version)).fetchone()
         project_id = row["project_id"]
+        if not prior or prior["snapshot_json"] != raw or prior["saved_at"] != row["saved_at"] or version != base_version:
+            connection.resources.add(f"project:ae:{project_id}")
         if prior is not None and version == base_version:
             legacy_element = connection.execute("""
                 SELECT 1 FROM element AS e WHERE e.path IS NULL
@@ -222,11 +224,18 @@ def list_projects() -> list[dict]:
 def remove_project(path: Path) -> str | None:
     """移除 AE 工程目录记录和该工程的素材关联。"""
     with write_connection() as connection:
+        cleared = connection.execute("""
+            UPDATE workspaces SET ae_comp_id=NULL, updated_at=?
+            WHERE ae_project_id=(SELECT project_id FROM ae_project WHERE path_key=?)
+        """, (utc_timestamp(), normcase(str(path))))
+        if cleared.rowcount:
+            connection.resources.add("workspace")
         row = connection.execute(
             "DELETE FROM ae_project WHERE path_key=? RETURNING project_id", (normcase(str(path)),),
         ).fetchone()
         if row is None:
             return None
         project_id = row["project_id"]
+        connection.resources.add(f"project:ae:{project_id}")
         _sync_element_links(connection, project_id, {})
         return project_id

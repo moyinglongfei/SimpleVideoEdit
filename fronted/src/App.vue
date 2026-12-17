@@ -1,21 +1,30 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import CatalogPage from './CatalogPage.vue'
-import ProjectsPage from './ProjectsPage.vue'
-import WorkspacePage from './WorkspacePage.vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { setLanguage } from './i18n/index.js'
+import { provideLifecycle } from './composables/useLifecycle.js'
+import CatalogPage from './views/CatalogPage.vue'
+import ProjectsPage from './views/ProjectsPage.vue'
+import WorkspacePage from './views/WorkspacePage.vue'
 
+const LayoutPage = defineAsyncComponent(() => import('./views/LayoutPage.vue'))
+const { locale } = useI18n()
 const hash = ref(window.location.hash)
 const catalogRoute = computed(() => /^#\/data\/?$/.test(hash.value))
+const layoutRoute = computed(() => hash.value.match(/^#\/layout(?:\/(pr|ae)\/([^/]+)\/([^/]+))?\/?$/))
 const projectRoute = computed(() => hash.value.match(/^#\/(ae\/)?projects(?:\/([^/]+))?\/?$/))
 const projectHost = computed(() => projectRoute.value?.[1] ? 'ae' : 'pr')
-const projectId = computed(() => {
-  if (!projectRoute.value?.[2]) return null
+const isWorkspacePage = computed(() => !projectRoute.value && !catalogRoute.value && !layoutRoute.value)
+provideLifecycle(hash, isWorkspacePage)
+function decodeRoutePart(value) {
+  if (!value) return undefined
   try {
-    return decodeURIComponent(projectRoute.value[2])
+    return decodeURIComponent(value)
   } catch {
-    return projectRoute.value[2]
+    return value
   }
-})
+}
+const projectId = computed(() => decodeRoutePart(projectRoute.value?.[2]))
 const readHash = () => { hash.value = window.location.hash }
 
 onMounted(() => window.addEventListener('hashchange', readHash))
@@ -25,20 +34,27 @@ onUnmounted(() => window.removeEventListener('hashchange', readHash))
 <template>
   <header class="site-header">
     <a class="brand" href="#/">SimpleVideoEdit</a>
-    <nav aria-label="主导航">
-      <a href="#/" :aria-current="projectRoute || catalogRoute ? undefined : 'page'">工作间</a>
-      <a href="#/projects" :aria-current="projectRoute ? 'page' : undefined">项目</a>
-      <a href="#/data" :aria-current="catalogRoute ? 'page' : undefined">数据</a>
+    <nav :aria-label="$t('nav.main')">
+      <a href="#/" :aria-current="isWorkspacePage ? 'page' : undefined">{{ $t('nav.workspace') }}</a>
+      <a href="#/projects" :aria-current="projectRoute ? 'page' : undefined">{{ $t('nav.projects') }}</a>
+      <a href="#/layout" :aria-current="layoutRoute ? 'page' : undefined">{{ $t('nav.layout') }}</a>
+      <a href="#/data" :aria-current="catalogRoute ? 'page' : undefined">{{ $t('nav.data') }}</a>
     </nav>
+    <select class="language" :aria-label="$t('nav.language')" :value="locale" @change="setLanguage($event.target.value)">
+      <option value="zh-CN" lang="zh-CN">中文</option>
+      <option value="en" lang="en">English</option>
+    </select>
   </header>
   <main>
     <template v-if="projectRoute">
-      <nav class="project-nav" aria-label="工程类型">
+      <nav class="project-nav" :aria-label="$t('nav.projectHost')">
         <a href="#/projects" :aria-current="projectHost === 'pr' ? 'page' : undefined">Premiere Pro</a>
         <a href="#/ae/projects" :aria-current="projectHost === 'ae' ? 'page' : undefined">After Effects</a>
       </nav>
       <ProjectsPage :project-id="projectId" :host="projectHost" />
     </template>
+    <LayoutPage v-else-if="layoutRoute" :key="hash" :initial-host="layoutRoute[1]"
+      :initial-project-id="decodeRoutePart(layoutRoute[2])" :initial-item-id="decodeRoutePart(layoutRoute[3])" />
     <CatalogPage v-else-if="catalogRoute" />
     <WorkspacePage v-else />
   </main>
@@ -62,7 +78,8 @@ body { margin: 0; }
 }
 .site-header a { text-decoration: none; }
 .brand { color: inherit; font-weight: 720; }
-nav { display: flex; gap: 0.4rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.language { margin-inline-start: auto; border: 1px solid #ccd5e1; border-radius: 0.4rem; padding: 0.32rem 0.5rem; font: inherit; color: #192131; background: #fff; }
 nav a { padding: 0.35rem 0.75rem; border-radius: 0.4rem; color: #465366; }
 nav a[aria-current] { color: #163f7c; background: #e7eefb; font-weight: 650; }
 .project-nav { margin-block-end: 1rem; }

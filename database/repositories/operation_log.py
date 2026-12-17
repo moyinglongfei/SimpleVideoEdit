@@ -8,7 +8,13 @@ from ..models import CREATE_OPERATION_LOG, Operation, utc_timestamp
 
 def insert_operation(operation: Operation) -> None:
     """将一条操作记录写入 SQLite。"""
-    with write_connection() as connection:
+    with write_connection("operations") as connection:
+        if project_id := operation.arguments.get("project_id"):
+            connection.resources.add(f"operations:{project_id}")
+        elif operation.project_path:
+            project = connection.execute("SELECT project_id FROM pr_project WHERE path=?", (operation.project_path,)).fetchone()
+            if project:
+                connection.resources.add(f"operations:{project[0]}")
         if not table_exists(connection, "operation_log"):
             connection.execute(CREATE_OPERATION_LOG)
         connection.execute(

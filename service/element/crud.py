@@ -10,7 +10,7 @@ from tools.runtime.operation_log import record_project_path
 
 def register_element(args: RegisterElementArgs) -> dict:
     """登记已找到的素材，同时记录来源和分析。"""
-    from core.workspace import require_workspace_project_id
+    from service.workspace import require_workspace_project_id
 
     project_id = require_workspace_project_id(args.project_id)
     record_project_path(registered_project_path(project_id))

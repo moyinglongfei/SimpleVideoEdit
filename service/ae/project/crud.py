@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from core.workspace import require_workspace_project_id, restore_workspace
+from service.workspace import require_workspace_project_id, restore_workspace
 from database.connection import DatabaseError
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
@@ -13,11 +13,14 @@ from exceptions.ae_project import AE_PROJECT_FAILURES
 from model.ae_project import AeCreateProjectArgs, ProjectFileArgs, AeReadProjectArgs, UpdateProjectArgs
 from tools.runtime.operation_log import record_project_path
 from utils.file_names import _valid_name
+from utils.time import read_time_jsx
 
 from ..adapters.jsxAep.connection import evaluate, read_script
 
 PROJECTS_DIR = Path(__file__).resolve().parents[3] / "projects"
-_COMMON_JSX = "\n".join(read_script(name) for name in ("property_access.jsx", "layer_snapshot.jsx", "project_common.jsx"))
+_COMMON_JSX = read_time_jsx() + "\n" + "\n".join(
+    read_script(name) for name in ("property_access.jsx", "layer_snapshot.jsx", "project_common.jsx")
+)
 native_revision_guard: ContextVar[int | None] = ContextVar("ae_native_revision_guard", default=None)
 
 

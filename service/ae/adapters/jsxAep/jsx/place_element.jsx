@@ -1,7 +1,7 @@
 return projectOperation(function () {
     var project = currentProject(args.project_path), comp = targetComposition(project, args.comp_id);
     requireLayerEditing(project);
-    var element = args.element, start = args.start_seconds, sourceStart = element.source_start_seconds || 0;
+    var element = args.element, start = args.placement_seconds, sourceStart = element.source_start_seconds || 0;
     if (start >= comp.duration) failProject("ae_layer_range_invalid");
     var layered = element.import_mode === "layered", previousItems = null;
     var imported = null, layer = null, result;

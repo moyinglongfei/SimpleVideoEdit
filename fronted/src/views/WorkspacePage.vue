@@ -1,9 +1,14 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import OperationTable from './OperationTable.vue'
-import { aeProjectUrl, date, projectUrl } from './catalogFormat.js'
+import { useI18n } from 'vue-i18n'
+import OperationTable from '../components/OperationTable.vue'
+import { useApi } from '../composables/useApi/index.js'
+import { useLifecycle } from '../composables/useLifecycle.js'
+import { aeProjectUrl, date, projectUrl, translatedLabel } from '../utils/catalogFormat.js'
 
 const workspaces = ref(null)
+const hostTimelines = ref(null)
+const hostStateError = ref(false)
 const prProjects = ref([])
 const aeProjects = ref([])
 const workspaceId = ref(null)
@@ -24,27 +29,20 @@ const loginErrors = ref({})
 const youtubeLogin = ref(null)
 const youtubeBusy = ref(false)
 const youtubeError = ref('')
-const youtubeStatuses = {
-  opening: '正在打开系统 Chrome 隐身窗口…',
-  awaiting_confirmation: '请在 Chrome 隐身窗口手动登录 Google，回到 YouTube 并看到头像后，在这里确认。',
-  saving: '正在关闭临时浏览器并加密保存…',
-  retrying_download: '登录已保存，正在重试下载…',
-  completed: 'YouTube 登录已加密保存。',
-  failed: 'YouTube 登录未完成。',
-  cancelling: '正在关闭临时浏览器…',
-  cancelled: '已取消登录。',
-}
-const loginStatuses = {
-  awaiting_cookies: '等待提交 Cookie', downloading: '正在下载',
-  completed: '下载完成', failed: '下载失败', cancelled: '已取消',
-}
+const { t } = useI18n()
 const pageSize = 30
 const controller = new AbortController()
-let refreshTimer
+const api = useApi({ signal: controller.signal })
+let expiryTimer
+const generations = new Map()
 let workspaceGeneration = 0
 let youtubeGeneration = 0
 
-const workspace = computed(() => workspaces.value?.find((row) => row.is_current))
+const { workspace, setWorkspace, subscribe } = useLifecycle()
+const adobeHosts = [
+  { id: 'pr', name: 'Premiere Pro', link: 'Pymiere Link', timeline: 'ui.sequence' },
+  { id: 'ae', name: 'After Effects', link: 'AE Link', timeline: 'ui.activeComposition' },
+]
 const activePR = computed(() => prProjects.value.find((project) => project.project_id === workspace.value?.pr_project_id))
 const activeAE = computed(() => aeProjects.value.find((project) => project.project_id === workspace.value?.ae_project_id))
 const youtubeSession = computed(() => youtubeLogin.value?.session)
@@ -56,51 +54,70 @@ const visibleOperations = computed(() => {
   return [...new Map(rows.map((row) => [row.id, row])).values()].sort((a, b) => b.id - a.id)
 })
 
-async function readJson(path, options = {}) {
-  const response = await fetch(path, { ...options, signal: controller.signal, cache: 'no-store' })
-  if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    const detail = body?.detail
-    throw new Error(typeof detail === 'string' ? detail : detail?.message ?? '请求失败。')
+async function load(key, request, apply, error) {
+  const generation = (generations.get(key) ?? 0) + 1
+  generations.set(key, generation)
+  const current = () => !controller.signal.aborted && generations.get(key) === generation
+  try {
+    const result = await request()
+    if (!current()) return
+    if (error) error.value = false
+    apply(result)
+  } catch {
+    if (current() && error) error.value = true
   }
-  return response.json()
 }
 
-async function refreshWorkspace() {
+function connectionStatus(host) {
+  if (hostStateError.value) return 'workspace.hostUnavailable'
+  const status = hostTimelines.value?.status?.[host.id]
+  if (!status) return 'ui.loading'
+  if (!status.running) return 'workspace.hostStopped'
+  if (status.bridge_ready === null) return 'workspace.linkChecking'
+  return status.bridge_ready ? 'workspace.linkReady' : 'workspace.linkDisconnected'
+}
+
+function refreshDownloads() {
+  return load('downloads', api.listDownloadLogins, (rows) => {
+    downloadLogins.value = rows
+    clearTimeout(expiryTimer)
+    const expiry = Math.min(...rows.map((row) => row.expires_in ?? Infinity))
+    if (Number.isFinite(expiry)) expiryTimer = setTimeout(refreshDownloads, expiry * 1000 + 100)
+  })
+}
+
+function refreshWorkspace(changed = () => true) {
   const generation = workspaceGeneration
   const loginGeneration = youtubeGeneration
-  const [current, prCatalog, aeCatalog, history, logins, youtube] = await Promise.allSettled([
-    readJson('/api/workspaces'), readJson('/api/projects'), readJson('/api/ae/projects'), readJson(`/api/operations?limit=${pageSize}`),
-    readJson('/api/download-login'), readJson('/api/youtube-login'),
-  ])
-  if (controller.signal.aborted) return
-  connectionError.value = current.status === 'rejected'
-  historyError.value = history.status === 'rejected'
-  if (current.status === 'fulfilled' && generation === workspaceGeneration) {
+  if (changed('workspace')) load('workspace', api.listWorkspaces, (rows) => {
+    if (generation !== workspaceGeneration) return
     const previous = workspaces.value?.find((row) => row.workspace_id === workspaceId.value)
-    workspaces.value = current.value
+    workspaces.value = rows
+    setWorkspace(rows.find((row) => row.is_current))
     if (workspaceId.value === null) {
       chooseWorkspace(workspace.value?.workspace_id ?? '')
     } else if (previous) {
-      const updated = current.value.find((row) => row.workspace_id === workspaceId.value)
+      const updated = rows.find((row) => row.workspace_id === workspaceId.value)
       if (prProjectId.value === (previous.pr_project_id ?? '')) prProjectId.value = updated?.pr_project_id ?? ''
       if (aeProjectId.value === (previous.ae_project_id ?? '')) aeProjectId.value = updated?.ae_project_id ?? ''
     }
-  }
-  if (prCatalog.status === 'fulfilled') prProjects.value = prCatalog.value
-  if (aeCatalog.status === 'fulfilled') aeProjects.value = aeCatalog.value
-  if (logins.status === 'fulfilled') downloadLogins.value = logins.value
-  if (youtube.status === 'fulfilled' && loginGeneration === youtubeGeneration && !youtubeBusy.value) {
-    youtubeLogin.value = youtube.value
-  }
-  if (history.status === 'fulfilled') {
+  }, connectionError)
+  if (changed('project:pr')) load('pr', () => api.listProjects('pr'), (rows) => { prProjects.value = rows })
+  if (changed('project:ae')) load('ae', () => api.listProjects('ae'), (rows) => { aeProjects.value = rows })
+  if (changed('host-timelines')) load('host-timelines', api.getHostTimelines, (result) => {
+    hostTimelines.value = result
+  }, hostStateError)
+  if (changed('downloads')) refreshDownloads()
+  if (changed('youtube')) load('youtube', api.getYoutubeLogin, (result) => {
+    if (loginGeneration === youtubeGeneration && !youtubeBusy.value) youtubeLogin.value = result
+  })
+  if (changed('operations')) load('operations', () => api.listOperations(pageSize), (rows) => {
     if (older.value) {
-      const oldestLiveId = history.value.at(-1)?.id ?? 0
+      const oldestLiveId = rows.at(-1)?.id ?? 0
       older.value = visibleOperations.value.filter((row) => row.id < oldestLiveId)
     }
-    operations.value = history.value
-  }
-  refreshTimer = setTimeout(refreshWorkspace, 1500)
+    operations.value = rows
+  }, historyError)
 }
 
 async function handleYoutubeLogin(action, requestId = null) {
@@ -108,18 +125,17 @@ async function handleYoutubeLogin(action, requestId = null) {
   youtubeBusy.value = true
   youtubeError.value = ''
   youtubeGeneration++
-  const endpoint = '/api/youtube-login'
   const sessionId = youtubeSession.value?.session_id
   try {
     if (action === 'forget') {
-      youtubeLogin.value = await readJson(endpoint, { method: 'DELETE' })
+      youtubeLogin.value = await api.forgetYoutubeLogin()
     } else {
-      const path = {
-        start: requestId ? `${endpoint}?request_id=${encodeURIComponent(requestId)}` : endpoint,
-        confirm: `${endpoint}/${sessionId}/confirm`,
-        cancel: `${endpoint}/${sessionId}`,
+      const send = {
+        start: () => api.startYoutubeLogin(requestId),
+        confirm: () => api.confirmYoutubeLogin(sessionId),
+        cancel: () => api.cancelYoutubeLogin(sessionId),
       }[action]
-      const session = await readJson(path, { method: action === 'cancel' ? 'DELETE' : 'POST' })
+      const session = await send()
       youtubeLogin.value = { ...youtubeLogin.value, session }
     }
   } catch (error) {
@@ -127,6 +143,7 @@ async function handleYoutubeLogin(action, requestId = null) {
   } finally {
     youtubeGeneration++
     youtubeBusy.value = false
+    if (!controller.signal.aborted) refreshWorkspace((key) => key === 'youtube')
   }
 }
 
@@ -136,17 +153,15 @@ async function handleDownloadLogin(request, form = null) {
   loginBusy.value[id] = true
   loginErrors.value[id] = ''
   try {
-    const options = { method: 'DELETE' }
     if (form !== null) {
       const file = new FormData(form).get('cookies')
-      if (!(file instanceof File) || file.size === 0) throw new Error('请选择 cookies.txt。')
-      options.method = 'POST'
-      options.headers = { 'Content-Type': 'text/plain; charset=utf-8' }
-      options.body = file
+      if (!(file instanceof File) || file.size === 0) throw new Error(t('ui.cookieRequired'))
       form.reset()
+      await api.submitDownloadCookies(id, file)
+    } else {
+      await api.cancelDownloadLogin(id)
     }
-    await readJson(`/api/download-login/${encodeURIComponent(id)}`, options)
-    downloadLogins.value = await readJson('/api/download-login')
+    await refreshDownloads()
   } catch (error) {
     if (!controller.signal.aborted) loginErrors.value[id] = error.message
   } finally {
@@ -173,11 +188,8 @@ async function applyWorkspace() {
     const changes = {}
     if (prProjectId.value !== (selected?.pr_project_id ?? '')) changes.pr_project_id = prProjectId.value || null
     if (aeProjectId.value !== (selected?.ae_project_id ?? '')) changes.ae_project_id = aeProjectId.value || null
-    const updated = await readJson(id ? `/api/workspaces/${encodeURIComponent(id)}` : '/api/workspaces', {
-      method: id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(changes),
-    })
+    const updated = await api.saveWorkspace(id, changes)
+    setWorkspace(updated)
     workspaceGeneration++
     workspaces.value = [updated, ...(workspaces.value ?? []).filter((row) => row.workspace_id !== updated.workspace_id)
       .map((row) => ({ ...row, is_current: false }))]
@@ -196,7 +208,7 @@ async function loadOlder() {
   loadingOlder.value = true
   olderError.value = false
   try {
-    const page = await readJson(`/api/operations?limit=${pageSize}&before_id=${oldestId}`)
+    const page = await api.listOperations(pageSize, oldestId)
     if (controller.signal.aborted) return
     older.value.push(...page)
     hasMore.value = page.length === pageSize
@@ -207,42 +219,63 @@ async function loadOlder() {
   }
 }
 
-onMounted(refreshWorkspace)
+const unsubscribe = subscribe(refreshWorkspace)
+onMounted(() => refreshWorkspace())
 onUnmounted(() => {
   controller.abort()
-  clearTimeout(refreshTimer)
+  clearTimeout(expiryTimer)
+  unsubscribe()
 })
 </script>
 
 <template>
   <section aria-labelledby="workspace-heading">
-    <h1 id="workspace-heading">工作间</h1>
-    <p v-if="connectionError">无法连接后端，请确认 FastAPI 已启动。</p>
-    <p v-else-if="workspaces === null">正在读取工作间…</p>
+    <h1 id="workspace-heading">{{ $t('nav.workspace') }}</h1>
+    <div class="host-status">
+      <article v-for="host in adobeHosts" :key="host.id" class="current">
+        <div class="host-heading">
+          <strong>{{ host.name }}</strong>
+          <span role="status" class="connection" :class="{ connected: !hostStateError && hostTimelines?.status?.[host.id]?.bridge_ready }">
+            {{ $t(connectionStatus(host), { link: host.link }) }}
+          </span>
+        </div>
+        <p v-if="!hostStateError && hostTimelines?.status?.[host.id]?.bridge_ready">
+          <small>{{ $t(host.timeline) }}</small>
+          <span v-if="hostTimelines[host.id]" :title="hostTimelines[host.id].project_path ?? undefined">
+            {{ hostTimelines[host.id].name || hostTimelines[host.id].id }}
+          </span>
+          <span v-else>{{ $t('workspace.noLiveTimeline') }}</span>
+        </p>
+      </article>
+    </div>
+    <p v-if="connectionError">{{ $t('ui.workspaceOffline') }}</p>
+    <p v-else-if="workspaces === null">{{ $t('ui.workspaceLoading') }}</p>
     <template v-else>
       <div v-if="workspace" class="current">
-        <p>当前工作间 <code>{{ workspace.workspace_id }}</code></p>
-        <p>PR 工程 <a v-if="activePR" :href="projectUrl(activePR.project_id)">{{ activePR.name }}</a>
-          <code v-else>{{ workspace.pr_project_id ?? '暂未关联' }}</code>
+        <p>{{ $t('ui.activeWorkspace') }} <code>{{ workspace.workspace_id }}</code></p>
+        <p>{{ $t('ui.prProject') }} <a v-if="activePR" :href="projectUrl(activePR.project_id)">{{ activePR.name }}</a>
+          <code v-else>{{ workspace.pr_project_id ?? $t('ui.notLinked') }}</code>
+          <span v-if="workspace.pr_sequence_id != null"> · {{ $t('workspace.toolTarget') }} <code>{{ workspace.pr_sequence_id }}</code></span>
         </p>
-        <p>AE 工程 <a v-if="activeAE" :href="aeProjectUrl(activeAE.project_id)">{{ activeAE.project_name }}</a>
-          <code v-else>{{ workspace.ae_project_id ?? '暂未关联' }}</code>
+        <p>{{ $t('ui.aeProject') }} <a v-if="activeAE" :href="aeProjectUrl(activeAE.project_id)">{{ activeAE.project_name }}</a>
+          <code v-else>{{ workspace.ae_project_id ?? $t('ui.notLinked') }}</code>
+          <span v-if="workspace.ae_comp_id != null"> · {{ $t('workspace.toolTarget') }} <code>{{ workspace.ae_comp_id }}</code></span>
         </p>
-        <small>创建于 {{ date(workspace.created_at) }} · 更新于 {{ date(workspace.updated_at) }}</small>
+        <small>{{ $t('workspace.createdUpdated', { created: date(workspace.created_at), updated: date(workspace.updated_at) }) }}</small>
       </div>
-      <p v-else>暂无工作间。</p>
+      <p v-else>{{ $t('ui.noWorkspace') }}</p>
       <form class="workspace-form" @submit.prevent="applyWorkspace">
-        <label>工作间
+        <label>{{ $t('nav.workspace') }}
           <select :value="workspaceId" :disabled="saving" @change="chooseWorkspace($event.target.value)">
-            <option value="">新建工作间</option>
+            <option value="">{{ $t('ui.newWorkspace') }}</option>
             <option v-for="row in workspaces" :key="row.workspace_id" :value="row.workspace_id">
-              {{ row.workspace_id }}{{ row.is_current ? '（当前）' : '' }}
+              {{ row.workspace_id }}{{ row.is_current ? $t('ui.currentSuffix') : '' }}
             </option>
           </select>
         </label>
-        <label>PR 工程
+        <label>{{ $t('ui.prProject') }}
           <select v-model="prProjectId" :disabled="saving">
-            <option value="">暂不关联</option>
+            <option value="">{{ $t('ui.noLink') }}</option>
             <option v-if="prProjectId && !prProjects.some((project) => project.project_id === prProjectId)" :value="prProjectId">
               {{ prProjectId }}
             </option>
@@ -251,9 +284,9 @@ onUnmounted(() => {
             </option>
           </select>
         </label>
-        <label>AE 工程
+        <label>{{ $t('ui.aeProject') }}
           <select v-model="aeProjectId" :disabled="saving">
-            <option value="">暂不关联</option>
+            <option value="">{{ $t('ui.noLink') }}</option>
             <option v-if="aeProjectId && !aeProjects.some((project) => project.project_id === aeProjectId)" :value="aeProjectId">
               {{ aeProjectId }}
             </option>
@@ -262,43 +295,43 @@ onUnmounted(() => {
             </option>
           </select>
         </label>
-        <button type="submit" :disabled="saving">{{ workspaceId ? '更新并切换' : '创建工作间' }}</button>
+        <button type="submit" :disabled="saving">{{ $t(workspaceId ? 'ui.updateAndSwitch' : 'ui.createWorkspace') }}</button>
       </form>
       <p v-if="saveError" role="status">{{ saveError }}</p>
     </template>
   </section>
   <section aria-labelledby="download-login-heading">
-    <h2 id="download-login-heading">下载登录</h2>
+    <h2 id="download-login-heading">{{ $t('ui.downloadLogin') }}</h2>
     <article class="download-login">
       <strong>YouTube</strong>
-      <span v-if="youtubeLogin?.credential_updated_at">上次保存于 {{ date(youtubeLogin.credential_updated_at) }}</span>
-      <p v-if="youtubeSession" role="status">{{ youtubeSession.message || youtubeStatuses[youtubeSession.status] }}</p>
+      <span v-if="youtubeLogin?.credential_updated_at">{{ $t('workspace.credentialSaved', { date: date(youtubeLogin.credential_updated_at) }) }}</span>
+      <p v-if="youtubeSession" role="status">{{ youtubeSession.message || translatedLabel('youtube', youtubeSession.status) }}</p>
       <p v-if="youtubeError" role="alert">{{ youtubeError }}</p>
       <div class="workspace-form">
         <button v-if="!youtubeActive" type="button" :disabled="youtubeBusy" @click="handleYoutubeLogin('start')">
-          {{ youtubeLogin?.credential_updated_at ? '重新登录 YouTube' : '打开 YouTube 登录' }}
+          {{ $t(youtubeLogin?.credential_updated_at ? 'ui.youtubeRelogin' : 'ui.youtubeOpen') }}
         </button>
         <button v-if="youtubeSession?.status === 'awaiting_confirmation'" type="button" :disabled="youtubeBusy"
-          @click="handleYoutubeLogin('confirm')">已登录，保存凭据</button>
+          @click="handleYoutubeLogin('confirm')">{{ $t('ui.youtubeConfirm') }}</button>
         <button v-if="['opening', 'awaiting_confirmation'].includes(youtubeSession?.status)" type="button"
-          :disabled="youtubeBusy" @click="handleYoutubeLogin('cancel')">取消登录</button>
+          :disabled="youtubeBusy" @click="handleYoutubeLogin('cancel')">{{ $t('ui.youtubeCancel') }}</button>
         <button v-if="youtubeLogin?.credential_updated_at && !youtubeActive" type="button" :disabled="youtubeBusy"
-          @click="handleYoutubeLogin('forget')">清除保存的凭据</button>
+          @click="handleYoutubeLogin('forget')">{{ $t('ui.youtubeForget') }}</button>
       </div>
     </article>
     <article v-for="request in downloadLogins" :key="request.request_id" class="download-login">
       <strong>{{ request.site }}</strong>
-      <span aria-live="polite">{{ loginStatuses[request.status] }}</span>
-      <small>请求 {{ request.request_id.slice(0, 8) }}</small>
+      <span aria-live="polite">{{ translatedLabel('download', request.status) }}</span>
+      <small>{{ $t('workspace.request', { id: request.request_id.slice(0, 8) }) }}</small>
       <form v-if="request.status === 'awaiting_cookies'" class="workspace-form"
         @submit.prevent="handleDownloadLogin(request, $event.currentTarget)">
         <button v-if="request.browser_login === 'youtube'" type="button" :disabled="youtubeBusy || youtubeActive"
-          @click="handleYoutubeLogin('start', request.request_id)">登录 YouTube 并重试</button>
-        <label>该网站的 Netscape cookies.txt
+          @click="handleYoutubeLogin('start', request.request_id)">{{ $t('ui.youtubeRetry') }}</button>
+        <label>{{ $t('ui.cookieFile') }}
           <input name="cookies" type="file" accept=".txt,text/plain" :disabled="loginBusy[request.request_id]" required>
         </label>
-        <button type="submit" :disabled="loginBusy[request.request_id]">提交并重试</button>
-        <button type="button" :disabled="loginBusy[request.request_id]" @click="handleDownloadLogin(request)">取消</button>
+        <button type="submit" :disabled="loginBusy[request.request_id]">{{ $t('ui.submitRetry') }}</button>
+        <button type="button" :disabled="loginBusy[request.request_id]" @click="handleDownloadLogin(request)">{{ $t('ui.cancel') }}</button>
       </form>
       <p v-if="loginErrors[request.request_id] || request.error" role="status">
         {{ loginErrors[request.request_id] || request.error?.message }}
@@ -306,13 +339,13 @@ onUnmounted(() => {
     </article>
   </section>
   <section aria-labelledby="operations-heading">
-    <h2 id="operations-heading">操作记录</h2>
-    <p v-if="historyError" role="status">暂时无法读取操作记录。</p>
-    <p v-else-if="!operations">正在读取操作记录…</p>
+    <h2 id="operations-heading">{{ $t('ui.operations') }}</h2>
+    <p v-if="historyError" role="status">{{ $t('ui.historyError') }}</p>
+    <p v-else-if="!operations">{{ $t('ui.historyLoading') }}</p>
     <OperationTable v-if="operations" :operations="visibleOperations" />
-    <p v-if="olderError" role="status">暂时无法读取更早的操作。</p>
+    <p v-if="olderError" role="status">{{ $t('ui.olderError') }}</p>
     <button v-if="hasMore && visibleOperations.length >= pageSize" type="button" :disabled="loadingOlder" @click="loadOlder">
-      {{ loadingOlder ? '正在读取…' : '加载更早的记录' }}
+      {{ $t(loadingOlder ? 'ui.loading' : 'ui.loadOlder') }}
     </button>
   </section>
 </template>
@@ -321,6 +354,11 @@ onUnmounted(() => {
 .current { padding: 0.8rem 1rem; border: 1px solid #e1e5ea; border-radius: 0.5rem; background: #fff; }
 .current p { margin: 0.35rem 0; overflow-wrap: anywhere; }
 .current small { color: #586578; }
+.host-status { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; margin-block: 1rem; }
+.host-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; justify-content: space-between; }
+.host-status small { display: inline-block; margin-inline-end: 0.5rem; }
+.connection { padding: 0.15rem 0.5rem; border-radius: 0.3rem; background: #eef2f7; color: #465366; font-size: 0.85rem; }
+.connection.connected { background: #e5f4ec; color: #176047; }
 .workspace-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-top: 1rem; }
 .workspace-form label { display: grid; gap: 0.3rem; min-width: 0; max-width: 100%; }
 select, button { font: inherit; }

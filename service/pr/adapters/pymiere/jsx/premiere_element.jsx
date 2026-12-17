@@ -1,6 +1,5 @@
 // JSX 主入口。定位片段、放置素材或执行片段与效果操作。
 ExtendJSON.stringify((function (args) {
-    var ticksPerSecond = 254016000000;
     var maxTicks = 9007199254740991;
 
     // 抛出由 Python 层识别的业务错误码。
@@ -16,9 +15,39 @@ ExtendJSON.stringify((function (args) {
         fail("unsupported_property");
     }
 
+    function checkLayoutFrame(sequence, layout) {
+        if (layout && (Number(sequence.frameSizeHorizontal) !== layout.canvas_width ||
+                       Number(sequence.frameSizeVertical) !== layout.canvas_height)) fail("layout_canvas_size_changed");
+    }
+
+    function fitMediaToLayout(clip, motion, input) {
+        var layout = input.layout_rectangle;
+        var source = sourceDimensions(clip.projectItem);
+        if (!(source.width > 0 && source.height > 0)) fail("layout_source_size_unavailable");
+        if (!motion[4] || !motion[5]) fail("unsupported_property");
+        if (motion[4].isTimeVarying() || motion[5].isTimeVarying()) fail("animated_property");
+
+        var angle = (input.rotation_degrees == null ? motion[4].getValue() : input.rotation_degrees) * Math.PI / 180;
+        var cosine = Math.cos(angle), sine = Math.sin(angle);
+        var rotatedWidth = Math.abs(cosine) * source.width + Math.abs(sine) * source.height;
+        var rotatedHeight = Math.abs(sine) * source.width + Math.abs(cosine) * source.height;
+        var scale = Math.min(layout.width / rotatedWidth, layout.height / rotatedHeight, 10);
+        var anchor = motion[5].getValue();
+        var dx = (anchor[0] - 0.5) * source.width * scale;
+        var dy = (anchor[1] - 0.5) * source.height * scale;
+        return {
+            layout_id: layout.layout_id,
+            position: {x: layout.center.x + (cosine * dx - sine * dy) / layout.canvas_width,
+                       y: layout.center.y + (sine * dx + cosine * dy) / layout.canvas_height},
+            scale_percent: scale * 100,
+            fitted_width_px: rotatedWidth * scale,
+            fitted_height_px: rotatedHeight * scale
+        };
+    }
+
     // 应用请求里的画面属性，失败时恢复原值。
     function applyElementProperties(clip, input) {
-        var changes = [];
+        var changes = [], fit = null;
         // 登记本次写入的参数及其回滚值。
         function add(param, value, previous) {
             if (!param) fail("unsupported_property");
@@ -26,15 +55,18 @@ ExtendJSON.stringify((function (args) {
             changes.push({param: param, before: previous === undefined ? param.getValue() : previous, after: value});
         }
 
-        if (input.position || input.scale_percent != null || input.rotation_degrees != null) {
+        if (input.layout_rectangle || input.position || input.scale_percent != null || input.rotation_degrees != null) {
             var motion = component(clip, "AE.ADBE Motion").properties;
-            if (input.position) {
+            if (input.layout_rectangle) fit = fitMediaToLayout(clip, motion, input);
+            var position = fit ? fit.position : input.position;
+            var scale = fit ? fit.scale_percent : input.scale_percent;
+            if (position) {
                 var point = motion[0].getValue();
-                add(motion[0], [input.position.x, input.position.y], [point[0], point[1]]);
+                add(motion[0], [position.x, position.y], [point[0], point[1]]);
             }
-            if (input.scale_percent != null) {
+            if (scale != null) {
                 if (!motion[3].getValue()) add(motion[3], true);
-                add(motion[1], input.scale_percent);
+                add(motion[1], scale);
             }
             if (input.rotation_degrees != null) add(motion[4], input.rotation_degrees);
         }
@@ -57,6 +89,7 @@ ExtendJSON.stringify((function (args) {
                 fail("property_write_failed");
             }
         }
+        return fit;
     }
 
     function parameterType(value) {
@@ -105,7 +138,7 @@ ExtendJSON.stringify((function (args) {
                             try { keyValue = param.getValueAtKey(keys[k]); } catch (error) {}
                             if (!parameterType(value)) value = keyValue;
                             frames[k] = {source_ticks: keys[k].ticks,
-                                time_seconds: normalSpeed ? (Number(keys[k].ticks) - Number(clip.inPoint.ticks) + Number(clip.start.ticks)) / ticksPerSecond : null,
+                                time_seconds: normalSpeed ? ticksToSeconds(Number(keys[k].ticks) - Number(clip.inPoint.ticks) + Number(clip.start.ticks)) : null,
                                 value: serializeParameterValue(keyValue)};
                         }
                     } catch (error) {}
@@ -188,15 +221,14 @@ ExtendJSON.stringify((function (args) {
         var sourceIn = Number(clip.inPoint.ticks), plan = [], requested = {};
         for (var i = 0; i < input.keyframes.length; i++) {
             var item = input.keyframes[i];
-            var ticks = Math.round(item.time_seconds * ticksPerSecond / frame) * frame;
+            var ticks = snapToNearestFrame(secondsToTicks(item.time_seconds), frame);
             var sourceTicks = sourceIn + (ticks - start);
             if (!(ticks >= start && ticks < end && ticks <= maxTicks && sourceTicks >= 0 && sourceTicks <= maxTicks)) {
                 fail("keyframe_outside_clip");
             }
             var sourceKey = String(sourceTicks);
             if (requested[sourceKey]) fail("keyframe_duplicate_time");
-            var time = new Time();
-            time.ticks = sourceKey;
+            var time = premiereTimeFromTicks(sourceKey);
             requested[sourceKey] = time;
             var value = (item.value && typeof item.value === "object" && typeof item.value.x === "number") ?
                 [item.value.x, item.value.y] : item.value;
@@ -258,7 +290,7 @@ ExtendJSON.stringify((function (args) {
             for (var k = 0; k < plan.length; k++) {
                 var entry = plan[k], actual = param.getValueAtKey(keys[entry.time.ticks]);
                 if (!sameValue(actual, entry.value)) fail("keyframe_write_failed");
-                written[k] = {time_seconds: entry.ticks / ticksPerSecond, time_ticks: String(entry.ticks),
+                written[k] = {time_seconds: ticksToSeconds(entry.ticks), time_ticks: String(entry.ticks),
                     source_ticks: entry.time.ticks,
                     value: input.property === "position" ? {x: actual[0], y: actual[1]} : serializeParameterValue(actual)};
             }
@@ -426,9 +458,7 @@ ExtendJSON.stringify((function (args) {
 
     function setClipTime(clip, field, ticks) {
         if (Number(clip[field].ticks) === ticks) return;
-        var position = new Time();
-        position.ticks = String(ticks);
-        clip[field] = position;
+        clip[field] = premiereTimeFromTicks(ticks);
         if (Number(clip[field].ticks) !== ticks) fail("placement_failed");
     }
 
@@ -443,13 +473,14 @@ ExtendJSON.stringify((function (args) {
 
     // 放置素材、应用画面属性，并在失败时撤回新增片段。
     function place(project, sequence, target) {
+        checkLayoutFrame(sequence, args.layout_rectangle);
         var frame = Number(sequence.timebase);
         var startTicks = args.placement_seconds == null ? Number(sequence.getPlayerPosition().ticks) :
-            args.placement_seconds * ticksPerSecond;
-        var start = Math.round(startTicks / frame) * frame;
-        var sourceIn = args.start_seconds == null ? null : Math.round(args.start_seconds * ticksPerSecond / frame) * frame;
+            secondsToTicks(args.placement_seconds);
+        var start = snapToNearestFrame(startTicks, frame);
+        var sourceIn = args.start_seconds == null ? null : snapToNearestFrame(secondsToTicks(args.start_seconds), frame);
         var duration = args.duration_seconds == null ? null :
-            Math.max(1, Math.round(args.duration_seconds * ticksPerSecond / frame)) * frame;
+            Math.max(1, nearestFrameIndex(secondsToTicks(args.duration_seconds), frame)) * frame;
         if (!(frame > 0 && start >= 0 && start + (duration || frame) <= maxTicks)) fail("invalid_time");
 
         var audioOnly = args.kind === "audio";
@@ -467,10 +498,10 @@ ExtendJSON.stringify((function (args) {
         if (args.kind !== "image") {
             var available = sourceIn === null ? primaryLength : primaryRange.end - sourceIn;
             if (!(available > 0)) fail("invalid_source_start");
-            if (duration !== null && duration > Math.ceil(available / frame) * frame) fail("invalid_duration");
+            if (duration !== null && duration > snapToNextFrame(available, frame)) fail("invalid_duration");
             if (sourceIn !== null || duration !== null) duration = Math.min(duration === null ? available : duration, available);
         }
-        var insertionEnd = start + Math.ceil(Math.max(primaryLength, audioLength, duration || 0) / frame) * frame;
+        var insertionEnd = start + snapToNextFrame(Math.max(primaryLength, audioLength, duration || 0), frame);
         if (!(insertionEnd <= maxTicks)) fail("invalid_time");
         checkTrack(track, start, insertionEnd);
 
@@ -530,9 +561,10 @@ ExtendJSON.stringify((function (args) {
                     }
                 }
             }
-            if (!audioOnly) applyElementProperties(clip, args);
+            var fit = audioOnly ? null : applyElementProperties(clip, args);
             var result = resultFor(target, {clip: clip, index: trackNumber}, audioOnly ? "audio" : "video", audio);
             if (audio.length) result.audio_track = args.audio_track;
+            if (fit) result.layout_fit = fit;
             return result;
         } catch (error) {
             var added = collectNew(track, trackBefore, item);
@@ -564,8 +596,8 @@ ExtendJSON.stringify((function (args) {
 
     function placeAdjustmentLayer(project, sequence, target) {
         var frame = Number(sequence.timebase);
-        var start = Math.round(args.placement_seconds * ticksPerSecond / frame) * frame;
-        var duration = Math.round(args.duration_seconds * ticksPerSecond / frame) * frame;
+        var start = snapToNearestFrame(secondsToTicks(args.placement_seconds), frame);
+        var duration = snapToNearestFrame(secondsToTicks(args.duration_seconds), frame);
         if (!(frame > 0 && start >= 0 && duration >= frame && start + duration <= maxTicks)) fail("invalid_time");
         var track = sequence.videoTracks[args.video_track - 1];
         if (!track) fail("track_not_found");
@@ -590,7 +622,7 @@ ExtendJSON.stringify((function (args) {
             item = items[0];
         }
 
-        var range = sourceRange(item, 1), insertionDuration = Math.max(duration, Math.ceil((range.end - range.start) / frame) * frame);
+        var range = sourceRange(item, 1), insertionDuration = Math.max(duration, snapToNextFrame(range.end - range.start, frame));
         if (!(range.end > range.start && insertionDuration <= maxTicks)) fail("unsupported_media");
         var placement = start;
         try {
@@ -600,7 +632,7 @@ ExtendJSON.stringify((function (args) {
             // 剪短素材前先放到轨道末尾，避免默认时长覆盖相邻片段。
             for (var i = 0; i < track.clips.numItems; i++) placement = Math.max(placement, Number(track.clips[i].end.ticks));
             for (var i = 0; i < track.transitions.numItems; i++) placement = Math.max(placement, Number(track.transitions[i].end.ticks));
-            placement = Math.ceil(placement / frame) * frame;
+            placement = snapToNextFrame(placement, frame);
         }
         if (!(placement + insertionDuration <= maxTicks)) fail("invalid_time");
         checkTrack(track, placement, placement + insertionDuration);
@@ -615,9 +647,7 @@ ExtendJSON.stringify((function (args) {
             trimPlacement(clip, placement, Number(clip.inPoint.ticks), duration);
             if (placement !== start) {
                 checkTrack(track, start, start + duration);
-                var shift = new Time();
-                shift.ticks = String(start - placement);
-                clip.move(shift);
+                clip.move(premiereTimeFromTicks(start - placement));
             }
             if (Number(clip.start.ticks) !== start || Number(clip.end.ticks) !== start + duration) fail("placement_failed");
             return {project_id: target.project_id, sequence_id: target.sequence_id, project_item_id: item.nodeId,
@@ -659,9 +689,11 @@ ExtendJSON.stringify((function (args) {
                 track_type: args.track_type, components: readEffectParameters(found.clip, args)};
         }
         if (args.operation === "read_clip" || args.operation === "edit_clip_properties") {
+            var fit = null;
             if (args.operation === "edit_clip_properties") {
                 if (found.track.isLocked()) fail("track_locked");
-                applyElementProperties(found.clip, args);
+                checkLayoutFrame(sequence, args.layout_rectangle);
+                fit = applyElementProperties(found.clip, args);
             }
             var info = segment(found, args.track_type);
             info.project_id = target.project_id;
@@ -673,11 +705,13 @@ ExtendJSON.stringify((function (args) {
             info.speed = found.clip.getSpeed();
             info.reversed = !!found.clip.isSpeedReversed();
             info.properties = args.track_type === "video" ? elementProperties(found.clip) : {};
+            if (fit) info.layout_fit = fit;
             return info;
         }
         if (found.track.isLocked()) fail("track_locked");
         if (clipEdit) return editClipOperation(args, target, sequence, found, findClip, readSource, segment);
         if (args.operation === "keyframes") {
+            checkLayoutFrame(sequence, args.layout_frame);
             var result = applyElementKeyframes(found.clip, sequence, args);
             result.project_id = target.project_id;
             result.sequence_id = target.sequence_id;

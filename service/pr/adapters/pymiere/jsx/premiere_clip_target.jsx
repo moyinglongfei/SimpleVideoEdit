@@ -28,7 +28,7 @@ function readSource(clip, allowInternal) {
 
 // 整理片段的轨道、时间轴起止和源素材入出点。
 function segment(found, trackType) {
-    var ticksPerSecond = 254016000000, maxTicks = 9007199254740991;
+    var maxTicks = 9007199254740991;
     var clip = found.clip;
     var sourceIn = clip.inPoint;
     var sourceOut = clip.outPoint;
@@ -46,7 +46,7 @@ function segment(found, trackType) {
         clip_id: clip.nodeId, track_type: trackType, track_number: found.index,
         start_seconds: clip.start.seconds, end_seconds: clip.end.seconds,
         start_ticks: clip.start.ticks, end_ticks: clip.end.ticks,
-        source_in_seconds: inTicks / ticksPerSecond, source_out_seconds: outTicks / ticksPerSecond,
+        source_in_seconds: ticksToSeconds(inTicks), source_out_seconds: ticksToSeconds(outTicks),
         source_in_ticks: String(inTicks), source_out_ticks: String(outTicks)
     };
 }

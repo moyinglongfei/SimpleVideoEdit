@@ -10,7 +10,12 @@ ExtendJSON.stringify((function () {
         }
     }
     var project = app.isDocumentOpen() && app.project;
-    return project && project.path ?
-        {version: app.version, project_id: project.documentID, project_path: project.path,
-         counter: $._simpleVideoEditWatch.counter} : null;
+    var sequence = project && project.activeSequence;
+    return {
+        version: app.version, project_id: project ? project.documentID || null : null,
+        project_path: project ? project.path || null : null,
+        counter: $._simpleVideoEditWatch.counter,
+        active_sequence_id: sequence ? sequence.sequenceID : null,
+        active_sequence_name: sequence ? sequence.name : null
+    };
 })());

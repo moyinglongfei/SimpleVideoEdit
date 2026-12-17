@@ -1,7 +1,7 @@
 // 移动、裁剪、变速、复制和删除单个时间轴片段。
 function editClipOperation(args, target, sequence, found, findClip, readSource, segment) {
     var context = clipOperationContext(args, target, sequence, found);
-    var ticksPerSecond = context.ticksPerSecond, audio = context.audio, tracks = context.tracks;
+    var audio = context.audio, tracks = context.tracks;
     var clip = context.clip, result = context.result, fail = context.fail, transitionOnTrack = context.transitionOnTrack;
     var qeClip = context.qeClip, clipTimes = context.clipTimes, componentNames = context.componentNames;
     var onTrack = context.onTrack, linkedState = context.linkedState;
@@ -108,15 +108,10 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
         return changes;
     }
 
-    function asTime(ticks) {
-        var time = new Time();
-        time.ticks = String(ticks);
-        return time;
-    }
-
     function relativeTimecode(ticks) {
         if (!ticks) return "0";
-        var formatted = asTime(Math.abs(ticks)).getFormatted(asTime(frameTicks), sequence.videoDisplayFormat);
+        var formatted = premiereTimeFromTicks(Math.abs(ticks)).getFormatted(
+            premiereTimeFromTicks(frameTicks), sequence.videoDisplayFormat);
         if (!/^[0-9]+[:;][0-9]{2}[:;][0-9]{2}[:;][0-9]{2}$/.test(formatted)) fail("clip_timecode_unavailable");
         return (ticks < 0 ? "-" : "") + formatted;
     }
@@ -128,13 +123,13 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
     }
 
     function shiftedStart(seconds) {
-        return initialStart + Math.round((seconds * ticksPerSecond - initialStart) / frameTicks) * frameTicks;
+        return initialStart + snapToNearestFrame(secondsToTicks(seconds) - initialStart, frameTicks);
     }
 
     function setClipRange(item, sourceIn, sourceOut, end) {
-        if (!closeTime(item.inPoint.ticks, sourceIn)) item.inPoint = asTime(sourceIn);
-        if (!closeTime(item.outPoint.ticks, sourceOut)) item.outPoint = asTime(sourceOut);
-        if (!closeTime(item.end.ticks, end)) item.end = asTime(end);
+        if (!closeTime(item.inPoint.ticks, sourceIn)) item.inPoint = premiereTimeFromTicks(sourceIn);
+        if (!closeTime(item.outPoint.ticks, sourceOut)) item.outPoint = premiereTimeFromTicks(sourceOut);
+        if (!closeTime(item.end.ticks, end)) item.end = premiereTimeFromTicks(end);
         return closeTime(item.inPoint.ticks, sourceIn) && closeTime(item.outPoint.ticks, sourceOut) &&
             closeTime(item.end.ticks, end) && closeTime(item.start.ticks, initialStart);
     }
@@ -153,7 +148,7 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
         var destinationTrack = tracks[targetTrack - 1];
         if (!destinationTrack) fail("track_not_found");
         if (changingTrack) result.previous_track = found.index;
-        var newStart = changingTrack ? initialStart : shiftedStart(copying ? args.placement_seconds : args.start_seconds);
+        var newStart = changingTrack ? initialStart : shiftedStart(args.placement_seconds);
         if (!copying && targetTrack === found.index && newStart === initialStart) {
             result.unchanged = true;
             return result;
@@ -210,7 +205,7 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
     }
 
     if (args.operation === "cut_clip") {
-        var cutAt = Math.round(args.cut_seconds * ticksPerSecond / frameTicks) * frameTicks;
+        var cutAt = snapToNearestFrame(secondsToTicks(args.cut_seconds), frameTicks);
         if (!(initialStart + toleranceTicks < cutAt && cutAt < initialEnd - toleranceTicks)) fail("invalid_clip_cut");
         if (transitionOnTrack(found.track, cutAt, cutAt, cutAt)) fail("clip_edit_has_transition");
         var beforeCut = trackItems(found.track), media = clip.projectItem;
@@ -268,13 +263,13 @@ function editClipOperation(args, target, sequence, found, findClip, readSource, 
         }
         if (!(previousSpeed > 0)) fail("invalid_clip_speed");
         var oldLength = initialEnd - initialStart;
-        var length = Math.round(oldLength * previousSpeed / args.speed / frameTicks) * frameTicks;
+        var length = snapToNearestFrame(oldLength * previousSpeed / args.speed, frameTicks);
         if (!(length >= frameTicks)) fail("invalid_clip_speed");
         var expectedEnd = checkedEnd(initialStart, length);
         var speedTransitions = readTransitions(found.track, found.index);
         assertRoom(found.track, initialStart, expectedEnd, result.clip_id, ownedTransitions(speedTransitions, result.clip_id));
         if (durationOnly) {
-            try { clip.end = asTime(expectedEnd); } catch (error) {}
+            try { clip.end = premiereTimeFromTicks(expectedEnd); } catch (error) {}
             recordTransitionChanges(speedTransitions, readTransitions(found.track, found.index));
             if (!closeTime(clip.start.ticks, initialStart) || !closeTime(clip.end.ticks, expectedEnd)) {
                 result.mutation_error = "clip_speed_unconfirmed";

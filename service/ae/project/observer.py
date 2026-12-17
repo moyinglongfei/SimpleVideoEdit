@@ -1,6 +1,6 @@
 from time import monotonic
 
-from core.observer import HostObserver
+from core.observer import HostObserver, HostTimeline
 from exceptions import AfterEffectsError
 from model.ae_project import AeReadProjectArgs
 
@@ -14,10 +14,14 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
     try:
         state = _call("watch_state", {}, timeout=2)
     except AfterEffectsError as error:
-        if error.code in {"ae_bridge_unavailable", "ae_bridge_timeout"}:
+        if error.code in {"ae_bridge_unavailable", "ae_bridge_timeout", "ae_bridge_rejected"}:
+            observer.report_state(pid, None, bridge_ready=False)
             return None, scanned, 4
         raise
     path = state.get("project_path")
+    comp_id = state.get("active_comp_id")
+    observer.report_state(pid, HostTimeline(comp_id, state.get("active_comp_name") or "", path)
+                          if comp_id is not None else None, bridge_ready=True)
     if not path:
         return None, scanned, 4
     signal = (path, state.get("revision"))
@@ -27,4 +31,4 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
     return previous, scanned, 0.8
 
 
-observer = HostObserver("observe_ae_project", "after_effects", _observe)
+observer = HostObserver("observe_ae_project", "after_effects", _observe, after_effects_pid)

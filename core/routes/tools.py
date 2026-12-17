@@ -3,6 +3,7 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from core.batch_tasks import create_batch_task, get_batch_task, run_batch_task
@@ -13,7 +14,7 @@ from database.repositories.operation_log import recent_operations
 from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
 from model.pr_project import ProjectEditArgs
 from model.tool import BatchTaskArgs, BatchToolArgs, LegacyVersion
-from tools.pr import get_queue_status
+from tools.common import get_queue_status, list_operations as operations_tool, read_workspace
 from tools.runtime.dispatch import AE_PROJECT_EDITS, TOOLS, dispatch, tool_lane
 from tools.runtime.operation_log import log_tool_arguments, log_tool_result, record_operation
 
@@ -45,11 +46,17 @@ async def invoke_tool(
     name: str, arguments: dict[str, Any], request: Request, response: Response,
     operation_id: Annotated[UUID | None, Header(alias=OPERATION_ID_HEADER)] = None,
 ) -> dict[str, Any]:
-    if name == get_queue_status.NAME:
+    if name in {get_queue_status.NAME, operations_tool.NAME, read_workspace.NAME}:
+        tool = TOOLS[name]
         try:
-            return get_queue_status.execute(get_queue_status.INPUT_MODEL.model_validate(arguments))
+            inputs = tool.INPUT_MODEL.model_validate(arguments)
+            if name == operations_tool.NAME:
+                return await run_in_threadpool(tool.execute, inputs)
+            return tool.execute(inputs)
         except ValidationError as error:
             raise HTTPException(422, error.errors(include_context=False, include_input=False, include_url=False)) from error
+        except (OSError, DatabaseError) as error:
+            raise HTTPException(503, "暂时无法读取本地数据。") from error
     include_changes = request.headers.get("x-include-project-changes") == "1"
     job = _submit_tool_operation(
         name, arguments, lambda: _run_tool(name, arguments, include_changes=include_changes), operation_id=operation_id,

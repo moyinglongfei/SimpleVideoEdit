@@ -107,15 +107,15 @@ def _choose_font(text: str, font_family: str | None) -> _FontFace:
 def fit_text(
     text: str, font_family: str | None, max_width: float, max_height: float,
     *, scale_percent: float, rotation_degrees: float,
-) -> tuple[str, int, tuple[float, float]]:
-    """估算指定文字在画面上的尺寸，返回字体、字号及缩放旋转后的像素宽高。"""
+) -> tuple[str, int, tuple[float, float, float, float]]:
+    """返回适合画面宽高的字体、字号和相对于文字起点的像素边界。"""
     face = _choose_font(text, font_family)
     lines = text.splitlines()
     angle = radians(rotation_degrees)
     scale = scale_percent / 100
-    horizontal, vertical = abs(cos(angle)) * scale, abs(sin(angle)) * scale
+    horizontal, vertical = cos(angle) * scale, sin(angle) * scale
 
-    def measure(size: int) -> tuple[float, float]:
+    def measure(size: int) -> tuple[float, float, float, float]:
         font = ImageFont.truetype(face.path, size=size, index=face.index)
         line_height = sum(font.getmetrics())
         bounds = []
@@ -123,23 +123,28 @@ def fit_text(
             left, top, right, bottom = font.getbbox(line, anchor="ls")
             baseline = index * line_height
             bounds.append((left, top + baseline, right, bottom + baseline))
-        width = max(right for _, _, right, _ in bounds) - min(left for left, _, _, _ in bounds)
-        height = max(bottom for _, _, _, bottom in bounds) - min(top for _, top, _, _ in bounds)
-        return width * horizontal + height * vertical, width * vertical + height * horizontal
+        left = min(bound[0] for bound in bounds)
+        top = min(bound[1] for bound in bounds)
+        right = max(bound[2] for bound in bounds)
+        bottom = max(bound[3] for bound in bounds)
+        corners = [(x * horizontal - y * vertical, x * vertical + y * horizontal)
+                   for x in (left, right) for y in (top, bottom)]
+        xs, ys = zip(*corners)
+        return min(xs), min(ys), max(xs), max(ys)
 
     low, high = 1, 8192
-    best, dimensions = 0, (0.0, 0.0)
+    best, fits = 0, (0.0, 0.0, 0.0, 0.0)
     try:
         while low <= high:
             size = (low + high) // 2
-            width, height = measure(size)
-            if width <= max_width and height <= max_height:
-                best, dimensions = size, (width, height)
+            left, top, right, bottom = measure(size)
+            if right - left <= max_width and bottom - top <= max_height:
+                best, fits = size, (left, top, right, bottom)
                 low = size + 1
             else:
                 high = size - 1
     except (OSError, ValueError) as error:
         raise PremiereError("text_fit_measurement_failed", 422, "无法测量所选字体和文字。") from error
-    if best == 0 or min(dimensions) <= 0:
+    if best == 0 or fits[2] <= fits[0] or fits[3] <= fits[1]:
         raise PremiereError("text_fit_box_too_small", 422, "指定区域无法容纳这段文字，请扩大区域。")
-    return face.postscript, best, dimensions
+    return face.postscript, best, fits

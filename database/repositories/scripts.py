@@ -1,51 +1,38 @@
 import json
 import sqlite3
+from collections.abc import Iterable
 from uuid import uuid4
 
 from exceptions import PremiereError
 from model.workspace import ProjectType
-from utils.time import TICKS_PER_SECOND
+from utils.time import ticks_to_seconds
 
 from ..connection import read_connection, write_connection
+from .script_timelines import attach_timeline_materials, project_timelines, require_script_timeline
 from .workspaces import require_current_project
 
 
-_ASSET_COLUMNS = {"pr": "pr_project_bins_json", "ae": "ae_projects"}
-
-
-def _validate_elements(connection: sqlite3.Connection, project_id: str, items: list[tuple[int, dict]],
-                       project_type: ProjectType) -> None:
-    fields = (("audio_element_ids", True), ("other_element_ids", False))
-    ids = set()
-    for _, item in items:
-        ids.update(item.get("audio_element_ids", ()))
-        ids.update(item.get("other_element_ids", ()))
-    if not ids:
+def _validate_scene_layouts(connection: sqlite3.Connection, ids: Iterable[str | None]) -> None:
+    requested = sorted({layout_id for layout_id in ids if layout_id is not None})
+    if not requested:
         return
-    kinds = dict(connection.execute(f"""
-        SELECT e.element_id, e.kind FROM json_each(?) AS requested
-        JOIN element AS e ON e.element_id=requested.value
-        WHERE EXISTS (SELECT 1 FROM json_each(e.{_ASSET_COLUMNS[project_type]}) AS p WHERE p.key=?)
-        AND (? <> 'ae' OR e.path IS NOT NULL)
-    """, (json.dumps(sorted(ids)), project_id, project_type)))
-
-    for chapter_position, item in items:
-        for field, audio in fields:
-            for element_id in item.get(field, ()):
-                details = {
-                    "chapter_position": chapter_position, "position": item["position"],
-                    "element_id": element_id, "field": field,
-                }
-                if element_id not in kinds:
-                    raise PremiereError("chapter_element_not_found", 422, "当前工程中找不到脚本条目引用的素材。", details=details)
-                if (kinds[element_id] == "audio") != audio:
-                    raise PremiereError("chapter_element_type_mismatch", 422, "素材类型与条目引用分组不一致。", details=details)
+    missing = connection.execute("""
+        SELECT requested.value FROM json_each(?) AS requested
+        LEFT JOIN scene_layout AS scene ON scene.scene_layout_id=requested.value
+        WHERE scene.scene_layout_id IS NULL LIMIT 1
+    """, (json.dumps(requested),)).fetchone()
+    if missing is not None:
+        raise PremiereError("scene_layout_not_found", 422, "找不到指定的画面布局。", details={"scene_layout_id": missing[0]})
 
 
 def _write_chapters(connection: sqlite3.Connection, project_id: str, script_id: str, chapters: list[dict],
                     project_type: ProjectType) -> None:
-    items = [(chapter["position"], item) for chapter in chapters for item in chapter["items"]]
-    _validate_elements(connection, project_id, items, project_type)
+    items = [item for chapter in chapters for item in chapter["items"]]
+    _validate_scene_layouts(connection, (item["scene_layout_id"] for item in items))
+    if any(item["timeline_id"] is not None for item in items):
+        timelines = project_timelines(connection, project_id, project_type)
+        for item in items:
+            require_script_timeline(timelines, item["timeline_id"])
     for chapter in chapters:
         chapter_id = uuid4().hex
         connection.execute(
@@ -55,14 +42,41 @@ def _write_chapters(connection: sqlite3.Connection, project_id: str, script_id: 
         connection.executemany("""
             INSERT INTO script_items (
                 script_item_id, chapter_id, position, text, type, start_seconds, end_seconds,
-                start_ticks, end_ticks, audio_element_ids_json, other_element_ids_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                start_ticks, end_ticks, audio_element_ids_json, other_element_ids_json, scene_layout_id, timeline_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, ?)
         """, (
             (uuid4().hex, chapter_id, item["position"], item["text"], item["type"],
              item["start_seconds"], item["end_seconds"], item["start_ticks"], item["end_ticks"],
-             json.dumps(item["audio_element_ids"]), json.dumps(item["other_element_ids"]))
+             item["scene_layout_id"], item["timeline_id"])
             for item in chapter["items"]
         ))
+
+
+def _read_scene_layouts(connection: sqlite3.Connection, ids: set[str]) -> dict:
+    if not ids:
+        return {}
+    scenes = {}
+    for row in connection.execute("""
+        SELECT scene.*, COALESCE(c.width, q.width) AS width, COALESCE(c.height, q.height) AS height,
+               region.layer_order, region.layout_id, region.name, region.vertices_json, region.vertex_count,
+               region.center_x, region.center_y
+        FROM json_each(?) AS requested JOIN scene_layout AS scene ON scene.scene_layout_id=requested.value
+        LEFT JOIN composition AS c ON c.project_id=scene.project_id AND c.comp_id=scene.comp_id
+        LEFT JOIN sequence AS q ON q.project_id=scene.project_id AND q.sequence_id=scene.sequence_id
+        LEFT JOIN layout AS region ON region.scene_layout_id=scene.scene_layout_id
+        ORDER BY scene.scene_layout_id, region.layer_order
+    """, (json.dumps(sorted(ids)),)):
+        scene_id = row["scene_layout_id"]
+        if scene_id not in scenes:
+            scenes[scene_id] = {key: row[key] for key in ("scene_layout_id", "project_id", "comp_id", "sequence_id", "width", "height")}
+            scenes[scene_id]["layouts"] = []
+        if row["layout_id"] is not None:
+            scenes[scene_id]["layouts"].append({
+                "layout_id": row["layout_id"], "name": row["name"], "layer_order": row["layer_order"],
+                "vertices": json.loads(row["vertices_json"]), "vertex_count": row["vertex_count"],
+                "center_x": row["center_x"], "center_y": row["center_y"],
+            })
+    return scenes
 
 
 def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str | None = None, *,
@@ -94,24 +108,31 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
         script["chapter_ids"].append(chapter_id)
         script["chapters"].append(chapter)
 
+    items = []
     for row in connection.execute("""
         SELECT i.* FROM script_items AS i JOIN chapters AS c USING (chapter_id)
         JOIN scripts AS s USING (script_id)
         WHERE s.project_id=? AND s.project_type=? AND (? IS NULL OR s.script_id=?) ORDER BY i.position
     """, scope):
         item = dict(row)
+        item["scene_layout"] = None
         for field in ("audio_element_ids", "other_element_ids"):
             ids = json.loads(item.pop(f"{field}_json"))
-            item[field] = [element_id for element_id in ids if element_id not in native_ids]
+            item[f"planned_{field}"] = [element_id for element_id in ids if element_id not in native_ids]
         chapter = chapters[item["chapter_id"]]
         chapter["script_item_ids"].append(item["script_item_id"])
         chapter["items"].append(item)
+        items.append(item)
+    scenes = _read_scene_layouts(connection, {item["scene_layout_id"] for item in items if item["scene_layout_id"] is not None})
+    for item in items:
+        item["scene_layout"] = scenes.get(item["scene_layout_id"])
+    attach_timeline_materials(connection, project_id, project_type, items)
     return list(scripts.values())
 
 
 def insert_script(project_id: str, name: str, chapters: list[dict], *, project_type: ProjectType = "pr") -> dict:
     script_id = uuid4().hex
-    with write_connection() as connection:
+    with write_connection(f"scripts:{project_type}:{project_id}") as connection:
         require_current_project(connection, project_id, project_type=project_type)
         connection.execute("INSERT INTO scripts (project_id, project_type, script_id, name) VALUES (?, ?, ?, ?)",
                            (project_id, project_type, script_id, name))
@@ -163,7 +184,7 @@ def get_script_context(project_id: str) -> dict:
 
 def replace_script(project_id: str, script_id: str, name: str, chapters: list[dict], *,
                    project_type: ProjectType = "pr") -> dict | None:
-    with write_connection() as connection:
+    with write_connection(f"scripts:{project_type}:{project_id}") as connection:
         changed = connection.execute("UPDATE scripts SET name=? WHERE project_id=? AND project_type=? AND script_id=?",
                                      (name, project_id, project_type, script_id))
         if not changed.rowcount:
@@ -186,7 +207,7 @@ def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, d
         for row in following:
             duration = duration_ticks if row["script_item_id"] == item["script_item_id"] else int(row["end_ticks"]) - int(row["start_ticks"])
             end = start + duration
-            times.append((start / TICKS_PER_SECOND, end / TICKS_PER_SECOND, str(start), str(end), row["script_item_id"]))
+            times.append((ticks_to_seconds(start), ticks_to_seconds(end), str(start), str(end), row["script_item_id"]))
             start = end
     except OverflowError:
         raise PremiereError("chapter_time_out_of_range", 422, "脚本累计时长超出可存储的范围。") from None
@@ -198,7 +219,7 @@ def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, d
 
 def patch_script_item(project_id: str, script_item_id: str, changes: dict, duration_ticks: int | None, *,
                       project_type: ProjectType = "pr", require_current: bool = True) -> dict:
-    with write_connection() as connection:
+    with write_connection(f"scripts:{project_type}:{project_id}") as connection:
         if require_current:
             require_current_project(connection, project_id, project_type=project_type)
         item = connection.execute("""
@@ -210,26 +231,25 @@ def patch_script_item(project_id: str, script_item_id: str, changes: dict, durat
             raise PremiereError("script_item_not_found", 404, "当前工程中找不到指定的脚本条目。")
 
         text, item_type = changes.get("text"), changes.get("type")
-        assets = {}
-        for field in ("audio_element_ids", "other_element_ids"):
-            if field in changes:
-                assets[field] = list(dict.fromkeys(changes[field]))
-        if assets:
-            _validate_elements(connection, project_id, [(item["chapter_position"], {**assets, "position": item["position"]})], project_type)
-        if text is not None or item_type is not None or assets:
+        if text is not None or item_type is not None:
             connection.execute("""
-                UPDATE script_items SET text=COALESCE(?, text), type=COALESCE(?, type),
-                    audio_element_ids_json=COALESCE(?, audio_element_ids_json),
-                    other_element_ids_json=COALESCE(?, other_element_ids_json) WHERE script_item_id=?
-            """, (text, item_type, json.dumps(assets["audio_element_ids"]) if "audio_element_ids" in assets else None,
-                  json.dumps(assets["other_element_ids"]) if "other_element_ids" in assets else None, script_item_id))
+                UPDATE script_items SET text=COALESCE(?, text), type=COALESCE(?, type) WHERE script_item_id=?
+            """, (text, item_type, script_item_id))
+        if "timeline_id" in changes:
+            timeline_id = changes["timeline_id"]
+            require_script_timeline(project_timelines(connection, project_id, project_type), timeline_id)
+            connection.execute("UPDATE script_items SET timeline_id=? WHERE script_item_id=?", (timeline_id, script_item_id))
+        if "scene_layout_id" in changes:
+            scene_layout_id = changes["scene_layout_id"]
+            _validate_scene_layouts(connection, (scene_layout_id,))
+            connection.execute("UPDATE script_items SET scene_layout_id=? WHERE script_item_id=?", (scene_layout_id, script_item_id))
         if duration_ticks is not None and duration_ticks != int(item["end_ticks"]) - int(item["start_ticks"]):
             _retime_following_items(connection, item, duration_ticks)
         return {**read_scripts(connection, project_id, item["script_id"], project_type=project_type)[0], "script_item_id": script_item_id}
 
 
 def delete_script(project_id: str, script_id: str, *, project_type: ProjectType = "pr") -> bool:
-    with write_connection() as connection:
+    with write_connection(f"scripts:{project_type}:{project_id}") as connection:
         result = connection.execute("DELETE FROM scripts WHERE project_id=? AND project_type=? AND script_id=?",
                                     (project_id, project_type, script_id))
         if result.rowcount:
@@ -242,7 +262,7 @@ def delete_script(project_id: str, script_id: str, *, project_type: ProjectType 
 
 
 def script_element_ids(connection: sqlite3.Connection, project_id: str, *, project_type: ProjectType = "pr") -> set[str]:
-    """工程同步时保留脚本仍在引用的素材。"""
+    """工程同步时保留旧脚本手动记录过的计划素材。"""
     return {row[0] for row in connection.execute("""
         WITH project_items AS (
             SELECT i.audio_element_ids_json, i.other_element_ids_json

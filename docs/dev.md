@@ -183,7 +183,7 @@ Invoke-RestMethod -Method Post `
 
 ### 工作间与保存
 
-前端「工作间」可创建工作间，分别选择 PR 和 AE 工程，并查看操作记录。`POST /api/workspaces` 和 `PATCH /api/workspaces/{workspace_id}` 接收 `pr_project_id` 与 `ae_project_id`。更新时只提交需要改动的字段，显式传 `null` 解除对应关联。创建或更新后，该工作间成为当前项，由 `GET /api/workspace` 返回。后端重启时从 SQLite 恢复，后端包可调用 `core.workspace.get_current_workspace()` 读取。[工作间表结构](docs/workspace.md)
+前端「工作间」可创建工作间，分别选择 PR 和 AE 工程，并查看操作记录。`POST /api/workspaces` 和 `PATCH /api/workspaces/{workspace_id}` 接收 `pr_project_id` 与 `ae_project_id`。更新时只提交需要改动的字段，显式传 `null` 解除对应关联。创建或更新后，该工作间成为当前项，由 `GET /api/workspace` 返回。后端重启时从 SQLite 恢复，后端包可调用 `service.workspace.get_current_workspace()` 读取。[工作间表结构](docs/workspace.md)
 
 `switch_project` 接受目标 `.prproj` 的绝对路径或已登记的 `project_id`。工具会在 Premiere 激活目标，确认并读取工程后更新工作间。首次切换或创建并切换时会自动建立工作间。读取和编辑工具默认使用该关联，工作间未选工程时返回 `409 workspace_project_required`。[Premiere app.openDocument()](https://ppro-scripting.docsforadobe.dev/application/application/#appopendocument)
 

@@ -2,10 +2,11 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .ae_project import CompId
 from .pr_project import ProjectArgs
 
-ElementId = Annotated[str, StringConstraints(pattern=r"\S")]
 RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+TimelineId = RequiredText | CompId
 
 
 class ScriptItemDraft(BaseModel):
@@ -17,8 +18,8 @@ class ScriptItemDraft(BaseModel):
         default=None, gt=0, allow_inf_nan=False,
         description="持续秒数，例如 2.5。快速字幕可省略，由程序计算。其他类型（包括间隔）必须明确给出。",
     )
-    audio_element_ids: list[ElementId] = Field(default_factory=list, description="当前工程中引用的音频素材 ID，可填多个。")
-    other_element_ids: list[ElementId] = Field(default_factory=list, description="当前工程中引用的其他素材 ID，可填多个。")
+    timeline_id: TimelineId | None = Field(default=None, description="此条目的 PR 序列 ID 或 AE 合成 ID。省略时使用脚本默认值或根据布局、工程时间轴推断。")
+    scene_layout_id: RequiredText | None = Field(default=None, description="该条目关联的画面布局 ID。")
 
 
 class ChapterDraft(BaseModel):
@@ -34,17 +35,14 @@ class ScriptDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     name: RequiredText = Field(description="脚本名称。")
+    timeline_id: TimelineId | None = Field(default=None, description="本次创建采用的默认 PR 序列 ID 或 AE 合成 ID，各条目可单独指定。")
     chapters: list[ChapterDraft] = Field(
         min_length=1, description="按时间顺序列出章节。所有条目的时间从 0 秒累加，进入下一章时继续累加。",
     )
 
 
 class CreateScriptArgs(ScriptDraft, ProjectArgs):
-    pass
-
-
-class AECreateScriptArgs(CreateScriptArgs):
-    project_id: RequiredText | None = Field(default=None, description="默认使用当前工作间的 AE 工程。传入时核对工程 ID。")
+    project_id: RequiredText = Field(description="当前工作间绑定的工程 ID，支持 PR 或 AE。")
 
 
 class ScriptItemPatch(BaseModel):
@@ -52,23 +50,25 @@ class ScriptItemPatch(BaseModel):
 
     text: str | None = Field(default=None, pattern=r"\S", description="新的文字或制作说明。")
     type: RequiredText | None = Field(default=None, description="新的条目类型。")
-    audio_element_ids: list[ElementId] | None = Field(default=None, description="替换音频素材列表。传空数组清空。")
-    other_element_ids: list[ElementId] | None = Field(default=None, description="替换其他素材列表。传空数组清空。")
+    timeline_id: TimelineId | None = Field(default=None, description="关联的 PR 序列 ID 或 AE 合成 ID。显式传 null 恢复自动选择。")
+    scene_layout_id: RequiredText | None = Field(default=None, description="关联的画面布局 ID。显式传 null 解除关联。")
     duration_seconds: float | None = Field(
         default=None, gt=0, allow_inf_nan=False, description="新的持续秒数。省略时沿用当前时长。",
     )
 
     @model_validator(mode="after")
     def require_change(self) -> "ScriptItemPatch":
-        if all(value is None for value in (self.text, self.type, self.audio_element_ids, self.other_element_ids,
-                                           self.duration_seconds)):
-            raise ValueError("请至少提供一项要修改的内容、素材或持续秒数。")
+        if not (self.model_fields_set & {"scene_layout_id", "timeline_id"}) and all(
+            value is None for value in (self.text, self.type, self.duration_seconds)
+        ):
+            raise ValueError("请至少修改内容、类型、时间轴、画面布局或时长中的一项。")
         return self
 
 
 class EditScriptItemArgs(ProjectArgs, ScriptItemPatch):
+    project_id: RequiredText = Field(description="条目所属的工程 ID，支持当前工作间绑定的 PR 或 AE 工程。")
     script_item_id: str = Field(pattern=r"\S", description="建脚本或读取工程返回的脚本条目 ID。")
 
 
-class AEEditScriptItemArgs(EditScriptItemArgs):
-    project_id: RequiredText | None = Field(default=None, description="默认使用当前工作间的 AE 工程。传入时核对工程 ID。")
+class ReadScriptContextArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")

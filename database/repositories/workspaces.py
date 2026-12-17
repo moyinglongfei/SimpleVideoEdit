@@ -9,8 +9,7 @@ from ..models import Workspace, utc_timestamp
 
 
 def _record(row: sqlite3.Row) -> Workspace:
-    return Workspace(row["workspace_id"], row["pr_project_id"], row["ae_project_id"], row["created_at"],
-                     row["updated_at"], bool(row["is_current"]))
+    return Workspace(**{**row, "is_current": bool(row["is_current"])})
 
 
 def _check_project(connection: sqlite3.Connection, project_id: str | None, project_type: ProjectType) -> None:
@@ -46,7 +45,7 @@ def list_workspaces() -> list[Workspace]:
 
 def create_workspace(pr_project_id: str | None = None, ae_project_id: str | None = None) -> Workspace:
     """新建工作间并切换为当前工作间。"""
-    with write_connection() as connection:
+    with write_connection("workspace") as connection:
         _check_project(connection, pr_project_id, "pr")
         _check_project(connection, ae_project_id, "ae")
         now = utc_timestamp()
@@ -61,7 +60,7 @@ def create_workspace(pr_project_id: str | None = None, ae_project_id: str | None
 
 def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> Workspace | None:
     """更新工程关联并切换到这个工作间。"""
-    with write_connection() as connection:
+    with write_connection("workspace") as connection:
         row = connection.execute("SELECT * FROM workspaces WHERE workspace_id=?", (workspace_id,)).fetchone()
         if row is None:
             return None
@@ -72,8 +71,20 @@ def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> 
         _check_project(connection, ae_project_id, "ae")
         now = utc_timestamp()
         connection.execute("UPDATE workspaces SET is_current=0 WHERE is_current=1")
-        connection.execute(
-            "UPDATE workspaces SET pr_project_id=?, ae_project_id=?, updated_at=?, is_current=1 WHERE workspace_id=?",
-            (pr_project_id, ae_project_id, now, workspace_id),
-        )
-        return Workspace(workspace_id, pr_project_id, ae_project_id, row["created_at"], now, True)
+        return _record(connection.execute("""
+            UPDATE workspaces SET
+                pr_sequence_id=CASE WHEN pr_project_id IS ? THEN pr_sequence_id END,
+                ae_comp_id=CASE WHEN ae_project_id IS ? THEN ae_comp_id END,
+                pr_project_id=?, ae_project_id=?, updated_at=?, is_current=1
+            WHERE workspace_id=? RETURNING *
+        """, (pr_project_id, ae_project_id, pr_project_id, ae_project_id, now, workspace_id)).fetchone())
+
+
+def set_current_target(host: ProjectType, project_id: str, target_id: str | int) -> Workspace | None:
+    column = "pr_sequence_id" if host == "pr" else "ae_comp_id"
+    with write_connection("workspace") as connection:
+        row = connection.execute(f"""
+            UPDATE workspaces SET {column}=?, updated_at=?
+            WHERE is_current=1 AND {host}_project_id=? AND {column} IS NOT ? RETURNING *
+        """, (target_id, utc_timestamp(), project_id, target_id)).fetchone()
+        return _record(row) if row else None

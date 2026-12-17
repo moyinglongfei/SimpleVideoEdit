@@ -231,7 +231,43 @@ CREATE_SCRIPT_ITEMS = """
         end_ticks TEXT NOT NULL,
         audio_element_ids_json TEXT NOT NULL CHECK (json_type(audio_element_ids_json) = 'array'),
         other_element_ids_json TEXT NOT NULL CHECK (json_type(other_element_ids_json) = 'array'),
+        scene_layout_id TEXT REFERENCES scene_layout(scene_layout_id) ON DELETE SET NULL,
+        timeline_id TEXT,
         UNIQUE (chapter_id, position)
+    )
+"""
+CREATE_LAYOUT = """
+    CREATE TABLE IF NOT EXISTS layout (
+        layout_id TEXT PRIMARY KEY NOT NULL,
+        scene_layout_id TEXT REFERENCES scene_layout(scene_layout_id) ON DELETE CASCADE,
+        layer_order INTEGER CHECK (layer_order >= 1),
+        name TEXT NOT NULL,
+        vertices_json TEXT NOT NULL CHECK (json_type(vertices_json) = 'array'),
+        center_x REAL NOT NULL DEFAULT 0,
+        center_y REAL NOT NULL DEFAULT 0,
+        vertex_count INTEGER GENERATED ALWAYS AS (json_array_length(vertices_json)) STORED,
+        CHECK ((scene_layout_id IS NULL) = (layer_order IS NULL)),
+        UNIQUE (scene_layout_id, layer_order)
+    )
+"""
+CREATE_SCENE_LAYOUT = """
+    CREATE TABLE IF NOT EXISTS scene_layout (
+        scene_layout_id TEXT PRIMARY KEY NOT NULL,
+        project_id TEXT NOT NULL,
+        comp_id INTEGER,
+        sequence_id TEXT,
+        CHECK ((comp_id IS NOT NULL) <> (sequence_id IS NOT NULL)),
+        FOREIGN KEY (project_id, comp_id) REFERENCES composition(project_id, comp_id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id, sequence_id) REFERENCES sequence(project_id, sequence_id) ON DELETE CASCADE
+    )
+"""
+CREATE_LAYOUT_HISTORY = """
+    CREATE TABLE IF NOT EXISTS layout_history (
+        scene_layout_id TEXT NOT NULL REFERENCES scene_layout(scene_layout_id) ON DELETE CASCADE,
+        step INTEGER NOT NULL CHECK (step >= 1),
+        is_redo INTEGER NOT NULL CHECK (is_redo IN (0, 1)),
+        snapshot_json TEXT NOT NULL CHECK (json_type(snapshot_json) = 'object'),
+        PRIMARY KEY (scene_layout_id, is_redo, step)
     )
 """
 CREATE_PR_REVISIONS = """
@@ -262,6 +298,8 @@ CREATE_WORKSPACES = """
         workspace_id TEXT PRIMARY KEY NOT NULL,
         pr_project_id TEXT REFERENCES pr_project(project_id) ON DELETE SET NULL,
         ae_project_id TEXT REFERENCES ae_project(project_id) ON DELETE SET NULL,
+        pr_sequence_id TEXT,
+        ae_comp_id INTEGER,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
@@ -315,6 +353,8 @@ class Workspace:
     created_at: str
     updated_at: str
     is_current: bool
+    pr_sequence_id: str | None = None
+    ae_comp_id: int | None = None
 
 
 @dataclass

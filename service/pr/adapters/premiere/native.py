@@ -13,7 +13,7 @@ from py_premiere.models.caption import read_font_size, write_font_size, write_pa
 from exceptions import PremiereError
 from model.pr_element import PlaceSubtitleArgs, PlaceTextArgs
 from utils.text_layout import fit_text
-from utils.time import TICKS_PER_SECOND, seconds_to_ticks
+from utils.time import seconds_to_frame_ticks, ticks_to_seconds, ticks_to_srt_timecode
 
 from ..pymiere.connection import evaluate
 from ..pymiere.premiere import LIFECYCLE_SCRIPT
@@ -43,14 +43,6 @@ def _digest(path: Path) -> bytes:
         return file_digest(file, "sha256").digest()
 
 
-def _timecode(ticks: int) -> str:
-    milliseconds = round(ticks * 1000 / TICKS_PER_SECOND)
-    seconds, ms = divmod(milliseconds, 1000)
-    minutes, sec = divmod(seconds, 60)
-    hours, minute = divmod(minutes, 60)
-    return f"{hours:02}:{minute:02}:{sec:02},{ms:03}"
-
-
 def _sequence(project, sequence_id: str | None):
     if sequence_id is not None:
         sequence = next((item for item in project.sequences if item.sequence_id == sequence_id), None)
@@ -65,7 +57,9 @@ def _sequence(project, sequence_id: str | None):
     return sequence
 
 
-def _place_text(sequence, args: PlaceTextArgs, start: int, end: int) -> tuple[int, int, dict]:
+def _place_text(sequence, project_id: str, args: PlaceTextArgs, start: int, end: int) -> tuple[int, int, dict]:
+    from service.pr.element.layout import layout_rectangle
+
     if args.video_track > len(sequence.video_tracks):
         raise PremiereError("track_not_found", 422, "目标视频轨不存在。")
     track = sequence.video_tracks[args.video_track - 1]
@@ -77,23 +71,37 @@ def _place_text(sequence, args: PlaceTextArgs, start: int, end: int) -> tuple[in
     font_family = args.font_family
     font_size = args.font_size if args.font_size is not None else 72
     fit_details = None
-    if args.fit_box is not None:
+    if args.fit_box is not None or args.layout is not None:
         frame_size = sequence.frame_size
         if not frame_size or not all(frame_size):
             raise PremiereError("text_fit_frame_size_unavailable", 422, "无法读取目标序列的宽高。")
         width, height = frame_size
-        width_percent = args.fit_box.width_percent or 100
-        height_percent = args.fit_box.height_percent or 100
-        max_width, max_height = width * width_percent / 100, height * height_percent / 100
-        font_family, font_size, (estimated_width, estimated_height) = fit_text(
+        rectangle = None
+        if args.layout is not None:
+            rectangle = layout_rectangle(args.layout, project_id, sequence.sequence_id)
+            if (width, height) != (rectangle.canvas_width, rectangle.canvas_height):
+                raise PremiereError("layout_canvas_size_changed", 409, "序列画布尺寸已变化，请同步工程并重新读取布局。")
+            width_percent = rectangle.width / width * 100
+            height_percent = rectangle.height / height * 100
+            max_width, max_height = rectangle.width, rectangle.height
+        else:
+            assert args.fit_box is not None
+            width_percent = args.fit_box.width_percent or 100
+            height_percent = args.fit_box.height_percent or 100
+            max_width, max_height = width * width_percent / 100, height * height_percent / 100
+        font_family, font_size, (left, top, right, bottom) = fit_text(
             args.text, font_family, max_width, max_height,
             scale_percent=args.scale_percent if args.scale_percent is not None else 100,
             rotation_degrees=args.rotation_degrees or 0,
         )
         fit_details = {
             "width_percent": width_percent, "height_percent": height_percent,
-            "estimated_width_px": round(estimated_width, 2), "estimated_height_px": round(estimated_height, 2),
+            "estimated_width_px": round(right - left, 2), "estimated_height_px": round(bottom - top, 2),
         }
+        if rectangle is not None:
+            center = rectangle.center
+            position = (center["x"] - (left + right) / (2 * width), center["y"] - (top + bottom) / (2 * height))
+            fit_details["layout_id"] = rectangle.layout_id
     clip = track.add_graphic(args.text, start=py_premiere.Time(start), duration=py_premiere.Time(end - start),
                              name=args.name, position=position)
     component = clip.components["Text"]
@@ -124,7 +132,7 @@ def _place_text(sequence, args: PlaceTextArgs, start: int, end: int) -> tuple[in
 
 def _place_subtitle(project, sequence, args: PlaceSubtitleArgs, srt: Path, start: int, end: int) -> tuple[int, int, int]:
     text = "\n".join(line for line in args.text.splitlines() if line.strip())
-    srt.write_text(f"1\n{_timecode(start)} --> {_timecode(end)}\n{text}\n\n", encoding="utf-8")
+    srt.write_text(f"1\n{ticks_to_srt_timecode(start)} --> {ticks_to_srt_timecode(end)}\n{text}\n\n", encoding="utf-8")
     item = project.import_files([srt])[0]
     track = sequence.create_caption_track(item)
     caption, = track.captions
@@ -153,15 +161,15 @@ def prepare_placement(path: Path, project_id: str, args: PlaceTextArgs | PlaceSu
                 raise PremiereError("project_mismatch", 409, "磁盘工程 ID 与当前工作间不一致。")
             sequence = _sequence(project, args.sequence_id)
             frame = sequence.timebase
-            start = ((seconds_to_ticks(args.placement_seconds) + frame // 2) // frame) * frame
-            duration = ((seconds_to_ticks(args.duration_seconds) + frame // 2) // frame) * frame
+            start = seconds_to_frame_ticks(args.placement_seconds, frame)
+            duration = seconds_to_frame_ticks(args.duration_seconds, frame)
             if duration < frame:
                 raise PremiereError("invalid_time", 422, "对齐后时长须至少一帧。")
             if start + duration > 2**63 - 1:
                 raise PremiereError("invalid_time", 422, "时间超出 Premiere 工程可表示的范围。")
             text_style = None
             if isinstance(args, PlaceTextArgs):
-                start, end, text_style = _place_text(sequence, args, start, start + duration)
+                start, end, text_style = _place_text(sequence, project_id, args, start, start + duration)
                 track_type, track_number, name, kind = "video", args.video_track, args.name, "text"
             else:
                 assert srt is not None
@@ -192,8 +200,8 @@ def prepare_placement(path: Path, project_id: str, args: PlaceTextArgs | PlaceSu
             "element_id": f"{project_id}:native:{token}", "clip_id": f"native:{token}", "kind": kind,
             "sequence_id": sequence.sequence_id, "sequence_name": sequence.name, "timebase": str(frame),
             "width": width, "height": height, "track_type": track_type, "track_number": track_number, "name": name,
-            "start_ticks": str(start), "end_ticks": str(end), "start_seconds": start / TICKS_PER_SECOND,
-            "end_seconds": end / TICKS_PER_SECOND, "text": args.text,
+            "start_ticks": str(start), "end_ticks": str(end), "start_seconds": ticks_to_seconds(start),
+            "end_seconds": ticks_to_seconds(end), "text": args.text,
             **({"text_style": text_style} if text_style is not None else {}),
         }, apply
         committed = True
