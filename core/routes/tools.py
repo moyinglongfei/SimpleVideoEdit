@@ -12,8 +12,9 @@ from database.connection import DatabaseError
 from database.models import Operation
 from database.repositories.operation_log import recent_operations
 from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
+from model.operation import OperationRecord, QueueStatus
 from model.pr_project import ProjectEditArgs
-from model.tool import BatchTaskArgs, BatchToolArgs, LegacyVersion
+from model.tool import BatchTaskArgs, BatchTaskState, BatchToolArgs, LegacyVersion, ToolDescriptor, ToolResult
 from tools.common import get_queue_status, list_operations as operations_tool, read_workspace
 from tools.runtime.dispatch import AE_PROJECT_EDITS, TOOLS, dispatch, tool_lane
 from tools.runtime.operation_log import log_tool_arguments, log_tool_result, record_operation
@@ -26,7 +27,7 @@ router = APIRouter()
 def list_operations(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     before_id: Annotated[int | None, Query(ge=1)] = None,
-) -> list[dict[str, Any]]:
+) -> list[OperationRecord]:
     try:
         return recent_operations(limit, before_id)
     except (OSError, DatabaseError) as error:
@@ -34,18 +35,20 @@ def list_operations(
 
 
 @router.get("/api/tools")
-def list_tools() -> list[dict[str, Any]]:
+def list_tools() -> list[ToolDescriptor]:
     return [
         {"name": name, "description": tool.DESCRIPTION, "input_schema": tool.INPUT_MODEL.model_json_schema()}
         for name, tool in TOOLS.items()
     ]
 
 
-@router.post("/api/tools/{name}/invoke")
+@router.post("/api/tools/{name}/invoke", response_model=None, responses={
+    200: {"model": ToolResult, "description": "工具执行结果，字段由路径中的工具名称决定。"},
+})
 async def invoke_tool(
     name: str, arguments: dict[str, Any], request: Request, response: Response,
     operation_id: Annotated[UUID | None, Header(alias=OPERATION_ID_HEADER)] = None,
-) -> dict[str, Any]:
+) -> ToolResult:
     if name in {get_queue_status.NAME, operations_tool.NAME, read_workspace.NAME}:
         tool = TOOLS[name]
         try:
@@ -71,12 +74,12 @@ async def invoke_tool(
 
 
 @router.get("/api/premiere-queue")
-async def premiere_queue_status() -> dict[str, Any]:
+async def premiere_queue_status() -> QueueStatus:
     return operation_queue.status()
 
 
 @router.post("/api/batch-tasks", status_code=202)
-async def submit_batch_task(inputs: BatchTaskArgs, request: Request) -> dict[str, Any]:
+async def submit_batch_task(inputs: BatchTaskArgs, request: Request) -> BatchTaskState:
     task_id = uuid4()
     arguments = inputs.model_dump(exclude_none=True)
     include_changes = request.headers.get("x-include-project-changes") == "1"
@@ -90,7 +93,7 @@ async def submit_batch_task(inputs: BatchTaskArgs, request: Request) -> dict[str
 
 
 @router.get("/api/batch-tasks/{task_id}")
-async def batch_task_status(task_id: UUID) -> dict[str, Any]:
+async def batch_task_status(task_id: UUID) -> BatchTaskState:
     return get_batch_task(task_id)
 
 

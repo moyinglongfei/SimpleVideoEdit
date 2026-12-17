@@ -1,23 +1,37 @@
 import { inject, onMounted, onUnmounted, provide, readonly, shallowRef, watch } from 'vue'
-import { useApi } from './useApi/index.js'
+import type { InjectionKey, Ref } from 'vue'
+import type { components } from './useApi/generated'
+import { useApi } from './useApi/index'
 
-const lifecycleKey = Symbol('lifecycle')
+type Workspace = components['schemas']['Workspace']
+type ResourceChanged = (key: string) => boolean
+type ResourceListener = (changed: ResourceChanged) => void
 
-export function provideLifecycle(route, isWorkspacePage) {
+interface Lifecycle {
+  workspace: Readonly<Ref<Workspace | null>>
+  subscribe: (listener: ResourceListener) => () => void
+  setWorkspace: (current?: Workspace | null) => void
+  refreshWorkspace: () => Promise<Workspace | null>
+  ready: () => Promise<Workspace | null>
+}
+
+const lifecycleKey: InjectionKey<Lifecycle> = Symbol('lifecycle')
+
+export function provideLifecycle(route: Readonly<Ref<string>>, isWorkspacePage: Readonly<Ref<boolean>>) {
   const controller = new AbortController()
   const api = useApi({ signal: controller.signal })
-  const workspace = shallowRef(null)
-  const listeners = new Set()
-  let disconnect
-  let pending
+  const workspace = shallowRef<Workspace | null>(null)
+  const listeners = new Set<ResourceListener>()
+  let disconnect: (() => void) | undefined
+  let pending: Promise<Workspace | null> | undefined
 
-  function subscribe(listener) {
+  function subscribe(listener: ResourceListener) {
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
 
-  function dispatch(keys) {
-    const changed = (key) => keys.includes('*') || keys.some((value) => value === key || value.startsWith(key + ':'))
+  function dispatch(keys: string[]) {
+    const changed = (key: string) => keys.includes('*') || keys.some((value) => value === key || value.startsWith(key + ':'))
     if (changed('workspace') && !isWorkspacePage.value) {
       pending = undefined
       syncWorkspace()
@@ -25,8 +39,7 @@ export function provideLifecycle(route, isWorkspacePage) {
     for (const listener of listeners) listener(changed)
   }
 
-
-  function setWorkspace(current) {
+  function setWorkspace(current?: Workspace | null) {
     pending = undefined
     const previous = workspace.value
     if (previous && current && previous.workspace_id === current.workspace_id
@@ -72,5 +85,7 @@ export function provideLifecycle(route, isWorkspacePage) {
 }
 
 export function useLifecycle() {
-  return inject(lifecycleKey)
+  const lifecycle = inject(lifecycleKey)
+  if (!lifecycle) throw new Error('Lifecycle provider is missing')
+  return lifecycle
 }

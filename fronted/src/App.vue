@@ -1,8 +1,8 @@
-<script setup>
+<script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { setLanguage } from './i18n/index.js'
-import { provideLifecycle } from './composables/useLifecycle.js'
+import { setLanguage } from './i18n/index'
+import { provideLifecycle } from './composables/useLifecycle'
 import CatalogPage from './views/CatalogPage.vue'
 import ProjectsPage from './views/ProjectsPage.vue'
 import WorkspacePage from './views/WorkspacePage.vue'
@@ -16,7 +16,7 @@ const projectRoute = computed(() => hash.value.match(/^#\/(ae\/)?projects(?:\/([
 const projectHost = computed(() => projectRoute.value?.[1] ? 'ae' : 'pr')
 const isWorkspacePage = computed(() => !projectRoute.value && !catalogRoute.value && !layoutRoute.value)
 provideLifecycle(hash, isWorkspacePage)
-function decodeRoutePart(value) {
+function decodeRoutePart(value?: string) {
   if (!value) return undefined
   try {
     return decodeURIComponent(value)
@@ -40,7 +40,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readHash))
       <a href="#/layout" :aria-current="layoutRoute ? 'page' : undefined">{{ $t('nav.layout') }}</a>
       <a href="#/data" :aria-current="catalogRoute ? 'page' : undefined">{{ $t('nav.data') }}</a>
     </nav>
-    <select class="language" :aria-label="$t('nav.language')" :value="locale" @change="setLanguage($event.target.value)">
+    <select class="language" :aria-label="$t('nav.language')" :value="locale" @change="setLanguage(($event.target as HTMLSelectElement).value === 'en' ? 'en' : 'zh-CN')">
       <option value="zh-CN" lang="zh-CN">中文</option>
       <option value="en" lang="en">English</option>
     </select>
@@ -53,7 +53,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readHash))
       </nav>
       <ProjectsPage :project-id="projectId" :host="projectHost" />
     </template>
-    <LayoutPage v-else-if="layoutRoute" :key="hash" :initial-host="layoutRoute[1]"
+    <LayoutPage v-else-if="layoutRoute" :key="hash" :initial-host="layoutRoute[1] === 'ae' ? 'ae' : layoutRoute[1] ? 'pr' : undefined"
       :initial-project-id="decodeRoutePart(layoutRoute[2])" :initial-item-id="decodeRoutePart(layoutRoute[3])" />
     <CatalogPage v-else-if="catalogRoute" />
     <WorkspacePage v-else />

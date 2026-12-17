@@ -1,14 +1,19 @@
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .ae_project import CompId
+from .layout import SceneLayoutView
 from .pr_project import ProjectArgs
+from .workspace import ProjectType
+
+# 输入模型
 
 RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 TimelineId = RequiredText | CompId
 
 
+# 创建脚本时提交的单个条目，描述内容、时长和可选的布局引用。
 class ScriptItemDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -22,6 +27,7 @@ class ScriptItemDraft(BaseModel):
     scene_layout_id: RequiredText | None = Field(default=None, description="该条目关联的画面布局 ID。")
 
 
+# 创建脚本时提交的单个章节及其条目顺序。
 class ChapterDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -31,6 +37,7 @@ class ChapterDraft(BaseModel):
     )
 
 
+# 创建脚本时提交的名称、默认时间轴和章节列表。
 class ScriptDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -41,10 +48,12 @@ class ScriptDraft(BaseModel):
     )
 
 
+# `create_script` 的参数，在脚本草稿上补充所属工程。
 class CreateScriptArgs(ScriptDraft, ProjectArgs):
     project_id: RequiredText = Field(description="当前工作间绑定的工程 ID，支持 PR 或 AE。")
 
 
+# 脚本条目 PATCH 接口和编辑工具共用的更新字段。
 class ScriptItemPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -65,10 +74,79 @@ class ScriptItemPatch(BaseModel):
         return self
 
 
+# `edit_script_item` 的参数，在更新字段上补充工程和条目 ID。
 class EditScriptItemArgs(ProjectArgs, ScriptItemPatch):
     project_id: RequiredText = Field(description="条目所属的工程 ID，支持当前工作间绑定的 PR 或 AE 工程。")
     script_item_id: str = Field(pattern=r"\S", description="建脚本或读取工程返回的脚本条目 ID。")
 
 
+# `read_script_context` 的参数，用于读取当前工作间内的脚本上下文。
 class ReadScriptContextArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# FastAPI 响应模型
+
+# 读取条目时解析出的 PR 序列或 AE 合成的 ID 和名称。
+class ScriptTimeline(TypedDict):
+    id: str | int
+    name: str | None
+
+
+# 脚本详情中的单个条目，包含放置时间、实际关联素材和布局。
+class ScriptItem(TypedDict):
+    script_item_id: str
+    chapter_id: str
+    position: int
+    text: str
+    type: str
+    start_seconds: float
+    end_seconds: float
+    placement_seconds: float
+    duration_seconds: float
+    timeline_id: str | int | None
+    scene_layout_id: str | None
+    scene_layout: SceneLayoutView | None
+    timeline: ScriptTimeline | None
+    audio_element_ids: list[str]
+    other_element_ids: list[str]
+    planned_audio_element_ids: list[str]
+    planned_other_element_ids: list[str]
+
+
+# 脚本详情中的章节，包含章节内条目的顺序和内容。
+class ScriptChapter(TypedDict):
+    chapter_id: str
+    script_id: str
+    name: str
+    position: int
+    script_item_ids: list[str]
+    items: list[ScriptItem]
+
+
+# PR、AE 工程详情及工作间脚本接口共用的脚本树。
+class Script(TypedDict):
+    script_id: str
+    project_id: str
+    project_type: ProjectType
+    name: str
+    chapter_ids: list[str]
+    chapters: list[ScriptChapter]
+
+
+# 脚本条目 PATCH 返回的更新后脚本，附带本次修改的条目 ID。
+class EditedScript(Script):
+    script_item_id: str
+
+
+# 工作间脚本响应中单个宿主的绑定工程、当前脚本和脚本列表。
+class WorkspaceProjectScripts(TypedDict):
+    project_id: str | None
+    script_id: str | None
+    scripts: list[Script]
+
+
+# `GET /api/workspace/scripts` 的响应，按 PR 和 AE 提供脚本数据。
+class WorkspaceScripts(TypedDict):
+    pr: WorkspaceProjectScripts
+    ae: WorkspaceProjectScripts

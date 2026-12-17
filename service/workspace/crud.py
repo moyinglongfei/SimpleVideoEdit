@@ -4,7 +4,7 @@ from threading import Lock
 from database.models import Workspace
 from database.repositories import scripts, workspaces
 from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
-from model.workspace import ProjectType, WorkspaceProject
+from model.workspace import HostTimelines, ProjectType, WorkspaceProject
 
 
 _lock = Lock()
@@ -25,7 +25,7 @@ def get_workspace_scripts() -> dict:
     return scripts.workspace_scripts()
 
 
-def get_host_state() -> dict:
+def get_host_state() -> HostTimelines:
     from service.ae.project.observer import observer as ae_observer
     from service.pr.project.observer import observer as pr_observer
 

@@ -5,11 +5,14 @@ from pydantic import Field, model_validator
 from .layer import Finite, NonnegativeSeconds, PlaceLayerArgs
 from .ae_project import AfterEffectsAppArgs
 
+# 输入模型
+
 ColorChannel = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 RGB = Annotated[list[ColorChannel], Field(min_length=3, max_length=3)]
 Size = Annotated[float, Field(gt=0, le=30000, allow_inf_nan=False)]
 
 
+# `place_element` 的素材分支，用于导入图片、视频和音频。
 class FootageElementArgs(AfterEffectsAppArgs):
     kind: Literal["image", "video", "audio"]
     media_path: str | None = Field(default=None, pattern=r"\S")
@@ -30,6 +33,7 @@ class FootageElementArgs(AfterEffectsAppArgs):
         return self
 
 
+# `place_element` 的文字分支，描述文本内容和字体样式。
 class TextElementArgs(AfterEffectsAppArgs):
     kind: Literal["text"]
     text: str = Field(min_length=1)
@@ -38,6 +42,7 @@ class TextElementArgs(AfterEffectsAppArgs):
     fill_color: RGB = [1.0, 1.0, 1.0]
 
 
+# `place_element` 的形状分支，描述几何尺寸、填充和矩形圆角。
 class ShapeElementArgs(AfterEffectsAppArgs):
     kind: Literal["shape"]
     shape: Literal["rectangle", "ellipse", "triangle"] = "rectangle"
@@ -53,15 +58,18 @@ class ShapeElementArgs(AfterEffectsAppArgs):
         return self
 
 
+# `place_element` 的纯色层和调整层分支。
 class SolidElementArgs(AfterEffectsAppArgs):
     kind: Literal["solid", "adjustment_layer"]
     fill_color: RGB = [1.0, 1.0, 1.0]
 
 
+# `place_element` 的空对象分支。
 class NullElementArgs(AfterEffectsAppArgs):
     kind: Literal["null"]
 
 
+# `place_element` 的摄像机分支，可指定初始观察目标。
 class CameraElementArgs(AfterEffectsAppArgs):
     kind: Literal["camera"]
     point_of_interest: list[Finite] | None = Field(
@@ -69,6 +77,7 @@ class CameraElementArgs(AfterEffectsAppArgs):
     )
 
 
+# `place_element` 的灯光分支，描述灯光类型、颜色和强度。
 class LightElementArgs(AfterEffectsAppArgs):
     kind: Literal["light"]
     light_type: Literal["spot", "point", "parallel", "ambient"] = "spot"
@@ -76,6 +85,7 @@ class LightElementArgs(AfterEffectsAppArgs):
     intensity_percent: Finite | None = Field(default=None, description="灯光强度百分比，100 表示 100%。")
 
 
+# `place_element` 的入口参数，按 `element.kind` 选择新建或导入的元素类型。
 class PlaceElementArgs(PlaceLayerArgs):
     element: Annotated[
         FootageElementArgs | TextElementArgs | ShapeElementArgs | SolidElementArgs | NullElementArgs

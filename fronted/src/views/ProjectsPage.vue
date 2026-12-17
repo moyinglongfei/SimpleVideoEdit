@@ -1,25 +1,36 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AfterEffectsDetails from '../components/AfterEffectsDetails.vue'
 import OperationTable from '../components/OperationTable.vue'
-import { useLifecycle } from '../composables/useLifecycle.js'
-import { useApi } from '../composables/useApi/index.js'
-import { aeProjectUrl, date, kindLabel, layoutUrl, number, projectUrl, translatedLabel } from '../utils/catalogFormat.js'
+import { useLifecycle } from '../composables/useLifecycle'
+import { useApi } from '../composables/useApi/index'
+import { aeProjectUrl, date, kindLabel, layoutUrl, number, projectUrl, translatedLabel } from '../utils/catalogFormat'
 
-const props = defineProps({ projectId: { type: String, default: null }, host: { type: String, default: 'pr' } })
+import type { components, paths } from '../composables/useApi/generated'
+
+type Schemas = components['schemas']
+type Host = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout']['get']['parameters']['path']['project_type']
+type ScriptItem = Schemas['ScriptItem']
+type ScriptItemEdit = Pick<ScriptItem, 'text' | 'type' | 'timeline_id'> & { duration_seconds: number | null }
+
+const props = withDefaults(defineProps<{ projectId?: string | null; host?: Host }>(), { projectId: null, host: 'pr' })
 const api = useApi()
 const { subscribe } = useLifecycle()
 const { locale, t } = useI18n()
 const isAE = computed(() => props.host === 'ae')
-const data = ref(null)
+const data = ref<Schemas['PremiereDetails'] | Schemas['AfterEffectsDetails'] | null>(null)
+const projectList = ref<(Schemas['PremiereSummary'] | Schemas['AfterEffectsSummary'])[] | null>(null)
+const premiere = computed(() => data.value && 'project' in data.value ? data.value : null)
+const afterEffects = computed(() => data.value && 'compositions' in data.value ? data.value : null)
 const error = ref('')
-const revisions = ref([])
-const scriptEditor = ref(null)
+const revisions = ref<Schemas['ProjectRevision'][]>([])
+const scriptEditor = ref<{ id: string; original: ScriptItemEdit; draft: ScriptItemEdit; saving: boolean; error: string } | null>(null)
 let scriptSaveGeneration = 0
 
 watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
   data.value = null
+  projectList.value = null
   error.value = ''
   revisions.value = []
   scriptEditor.value = null
@@ -36,7 +47,15 @@ watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
     refreshing = true
     const generation = scriptSaveGeneration
     try {
-      const result = id ? await api.getProject(host, id, options) : await api.listProjects(host, options)
+      if (!id) {
+        const projects = await api.listProjects(host, options)
+        if (!controller.signal.aborted) {
+          projectList.value = projects
+          error.value = ''
+        }
+        return
+      }
+      const result = await api.getProject(host, id, options)
       if (controller.signal.aborted) return
       if (result === null) {
         data.value = null
@@ -46,8 +65,8 @@ watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
       if (generation !== scriptSaveGeneration && data.value?.scripts) result.scripts = data.value.scripts
       data.value = result
       const after = revisions.value.at(-1)?.edit_version ?? 0
-      const version = host === 'ae' ? result.edit_version : result.project?.edit_version
-      if (id && version > after) {
+      const version = 'project' in result ? result.project.edit_version : result.edit_version
+      if (version > after) {
         const { changes } = await api.getProjectChanges(host, id, after, options)
         if (controller.signal.aborted) return
         revisions.value.push(...changes.filter((revision) => revision.edit_version <= version))
@@ -79,21 +98,24 @@ watch([() => props.projectId, () => props.host], ([id, host], _, onCleanup) => {
 }, { immediate: true })
 
 const sequences = computed(() => {
-  const groups = new Map((data.value?.sequences ?? []).map((sequence) => [
+  const groups = new Map<string, Partial<Schemas['Sequence']> & {
+    sequence_id: string
+    elements: Map<string, Schemas['PremiereElement'] & { clips: Schemas['Clip'][] }>
+  }>((premiere.value?.sequences ?? []).map((sequence) => [
     sequence.sequence_id, { ...sequence, elements: new Map() },
   ]))
-  const materials = new Map((data.value?.elements ?? []).map((element) => [element.element_id, element]))
-  for (const clip of data.value?.clips ?? []) {
+  const materials = new Map((premiere.value?.elements ?? []).map((element) => [element.element_id, element]))
+  for (const clip of premiere.value?.clips ?? []) {
     const material = materials.get(clip.element_id)
     if (!material) continue
-    if (!groups.has(clip.sequence_id)) {
-      groups.set(clip.sequence_id, { sequence_id: clip.sequence_id, elements: new Map() })
+    let group = groups.get(clip.sequence_id)
+    if (!group) {
+      group = { sequence_id: clip.sequence_id, elements: new Map() }
+      groups.set(clip.sequence_id, group)
     }
-    const elements = groups.get(clip.sequence_id).elements
-    if (!elements.has(clip.element_id)) {
-      elements.set(clip.element_id, { ...material, clips: [] })
-    }
-    elements.get(clip.element_id).clips.push(clip)
+    const element = group.elements.get(clip.element_id)
+    if (element) element.clips.push(clip)
+    else group.elements.set(clip.element_id, { ...material, clips: [clip] })
   }
   return [...groups.values()].map(({ elements, ...sequence }) => ({
     ...sequence,
@@ -102,32 +124,32 @@ const sequences = computed(() => {
 })
 
 const bins = computed(() => {
-  const rows = data.value?.bins ?? []
+  const rows = premiere.value?.bins ?? []
   const byId = new Map(rows.map((bin) => [bin.bin_id, bin]))
   return rows.map((bin) => {
     const names = [], seen = new Set()
-    let current = bin
+    let current: typeof bin | undefined = bin
     while (current && !seen.has(current.bin_id)) {
       seen.add(current.bin_id)
       names.unshift(current.name)
-      current = byId.get(current.parent_bin_id)
+      current = current.parent_bin_id == null ? undefined : byId.get(current.parent_bin_id)
     }
     return { ...bin, path: names.join(' / ') }
   }).sort((a, b) => a.path.localeCompare(b.path, locale.value))
 })
 const binPaths = computed(() => new Map(bins.value.map((bin) => [bin.bin_id, bin.path])))
-const binPath = (id) => id == null ? t('ui.projectRoot') : (binPaths.value.get(id) ?? id)
+const binPath = (id: string | null) => id == null ? t('ui.projectRoot') : (binPaths.value.get(id) ?? id)
 const materialPaths = computed(() => new Map((data.value?.elements ?? []).map((element) => [element.element_id, element.path])))
-const clipNames = computed(() => new Map((data.value?.clips ?? []).map((clip) => [clip.element_id, clip.name])))
-const materialName = (id) => materialPaths.value.get(id)?.split(/[\\/]/).at(-1) || clipNames.value.get(id) || id
-const activeScriptId = computed(() => isAE.value ? data.value?.script_id : data.value?.project?.script_id)
-const range = (start, end) => start == null || end == null ? '—' : `${number(start)}–${number(end, t('ui.unitSeconds'))}`
+const clipNames = computed(() => new Map((premiere.value?.clips ?? []).map((clip) => [clip.element_id, clip.name])))
+const materialName = (id: string) => materialPaths.value.get(id)?.split(/[\\/]/).at(-1) || clipNames.value.get(id) || id
+const activeScriptId = computed(() => isAE.value ? afterEffects.value?.script_id : premiere.value?.project.script_id)
+const range = (start: number | null, end: number | null) => start == null || end == null ? '—' : `${number(start)}–${number(end, t('ui.unitSeconds'))}`
 const ticksPerSecond = 254016000000
-const scriptTimelines = computed(() => (isAE.value ? data.value?.compositions : data.value?.sequences)?.map((timeline) => ({
-  id: isAE.value ? timeline.comp_id : timeline.sequence_id, name: timeline.name,
+const scriptTimelines = computed(() => (isAE.value ? afterEffects.value?.compositions : premiere.value?.sequences)?.map((timeline) => ({
+  id: 'comp_id' in timeline ? timeline.comp_id : timeline.sequence_id, name: timeline.name,
 })) ?? [])
 
-function editScriptItem(item) {
+function editScriptItem(item: ScriptItem) {
   const original = {
     text: item.text,
     type: item.type,
@@ -139,49 +161,51 @@ function editScriptItem(item) {
 
 async function saveScriptItem() {
   const editor = scriptEditor.value
-  if (!editor || editor.saving) return
+  const id = props.projectId
+  if (!editor || editor.saving || !id) return
   editor.error = ''
   const changes = Object.fromEntries(Object.entries(editor.draft).filter(([key, value]) =>
-    JSON.stringify(value) !== JSON.stringify(editor.original[key])))
+    JSON.stringify(value) !== JSON.stringify(editor.original[key as keyof ScriptItemEdit])))
   if (!Object.keys(changes).length) {
     scriptEditor.value = null
     return
   }
   editor.saving = true
   try {
-    const result = await api.patchScriptItem(props.host, props.projectId, editor.id, changes)
-    if (scriptEditor.value !== editor) return
+    const result = await api.patchScriptItem(props.host, id, editor.id, changes)
+    if (scriptEditor.value !== editor || !data.value) return
     const { script_item_id: _itemId, ...script } = result
     scriptSaveGeneration++
     data.value.scripts = data.value.scripts.map((item) => item.script_id === script.script_id ? script : item)
     scriptEditor.value = null
   } catch (error) {
-    editor.error = error.message || t('ui.scriptSaveError')
+    editor.error = (error instanceof Error && error.message) || t('ui.scriptSaveError')
   } finally {
     editor.saving = false
   }
 }
 
-const tickRange = (start, end) => start != null && end != null && Number(start) >= 0 && Number(end) > Number(start)
+const tickRange = (start?: string | number | null, end?: string | number | null) => start != null && end != null && Number(start) >= 0 && Number(end) > Number(start)
   ? range(Number(start) / ticksPerSecond, Number(end) / ticksPerSecond)
   : null
-const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type] ?? type}${index}`
+const trackPrefixes: Record<string, string> = { video: 'V', audio: 'A', caption: 'C' }
+const track = (type: string, index: string | number) => `${trackPrefixes[type] ?? type}${index}`
 </script>
 
 <template>
   <a v-if="projectId" :href="isAE ? '#/ae/projects' : '#/projects'">{{ $t('ui.allProjects') }}</a>
-  <h1>{{ projectId ? ((isAE ? data?.project_name : data?.project?.name) ?? $t('ui.projectDetails')) : $t('nav.projects') }}</h1>
+  <h1>{{ projectId ? ((isAE ? afterEffects?.project_name : premiere?.project.name) ?? $t('ui.projectDetails')) : $t('nav.projects') }}</h1>
   <p v-if="error" role="status">{{ $t(error) }}</p>
-  <p v-if="!data && !error" role="status">{{ $t('ui.loadingProjects') }}</p>
+  <p v-if="!data && !projectList && !error" role="status">{{ $t('ui.loadingProjects') }}</p>
 
-  <template v-if="data && !projectId">
-    <p v-if="!data.length">{{ $t('ui.noProjects') }}</p>
+  <template v-if="projectList && !projectId">
+    <p v-if="!projectList.length">{{ $t('ui.noProjects') }}</p>
     <ul v-else class="project-list">
-      <li v-for="project in data" :key="project.project_id">
+      <li v-for="project in projectList" :key="project.project_id">
         <a class="panel project-link" :href="isAE ? aeProjectUrl(project.project_id) : projectUrl(project.project_id)">
-          <strong>{{ isAE ? project.project_name : project.name }}</strong>
-          <span>{{ $t('project.assetCount', { count: project.element_count }) }} · {{ isAE ? $t('project.compCount', { count: project.composition_count }) : $t('project.sequenceCount', { count: project.sequence_count }) }}</span>
-          <span class="path">{{ isAE ? project.project_path : project.path }}</span>
+          <strong>{{ 'project_name' in project ? project.project_name : project.name }}</strong>
+          <span>{{ $t('project.assetCount', { count: project.element_count }) }} · {{ 'composition_count' in project ? $t('project.compCount', { count: project.composition_count }) : $t('project.sequenceCount', { count: project.sequence_count }) }}</span>
+          <span class="path">{{ 'project_path' in project ? project.project_path : project.path }}</span>
           <span>{{ $t('project.lastEdited', { date: date(project.edited_at) }) }}</span>
           <span>{{ $t('project.version', { number: project.edit_version ?? '—' }) }}</span>
         </a>
@@ -189,16 +213,16 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
     </ul>
   </template>
 
-  <template v-else-if="data && projectId && !isAE">
+  <template v-else-if="premiere && projectId && !isAE">
     <section class="panel" aria-labelledby="project-info">
       <h2 id="project-info">{{ $t('ui.projectInfo') }}</h2>
       <dl>
-        <div><dt>{{ $t('ui.projectPath') }}</dt><dd class="path">{{ data.project.path }}</dd></div>
-        <div><dt>{{ $t('ui.projectId') }}</dt><dd><code>{{ data.project.project_id }}</code></dd></div>
-        <div><dt>{{ $t('ui.editVersion') }}</dt><dd>{{ data.project.edit_version ?? '—' }}</dd></div>
-        <div><dt>{{ $t('ui.createdAt') }}</dt><dd>{{ date(data.project.created_at) }}</dd></div>
-        <div><dt>{{ $t('ui.lastEdited') }}</dt><dd>{{ date(data.project.edited_at) }}</dd></div>
-        <div><dt>{{ $t('ui.lastSaved') }}</dt><dd>{{ date(data.project.saved_at) }}</dd></div>
+        <div><dt>{{ $t('ui.projectPath') }}</dt><dd class="path">{{ premiere.project.path }}</dd></div>
+        <div><dt>{{ $t('ui.projectId') }}</dt><dd><code>{{ premiere.project.project_id }}</code></dd></div>
+        <div><dt>{{ $t('ui.editVersion') }}</dt><dd>{{ premiere.project.edit_version ?? '—' }}</dd></div>
+        <div><dt>{{ $t('ui.createdAt') }}</dt><dd>{{ date(premiere.project.created_at) }}</dd></div>
+        <div><dt>{{ $t('ui.lastEdited') }}</dt><dd>{{ date(premiere.project.edited_at) }}</dd></div>
+        <div><dt>{{ $t('ui.lastSaved') }}</dt><dd>{{ date(premiere.project.saved_at) }}</dd></div>
       </dl>
     </section>
   </template>
@@ -282,31 +306,31 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
     </section>
   </template>
 
-  <AfterEffectsDetails v-if="data && projectId && isAE" :project="data" />
+  <AfterEffectsDetails v-if="afterEffects && projectId && isAE" :project="afterEffects" />
 
-  <template v-else-if="data && projectId">
+  <template v-else-if="premiere && projectId">
     <section class="panel" aria-labelledby="assets-heading">
-      <h2 id="assets-heading">{{ $t('project.assets', { count: data.elements.length }) }}</h2>
-      <p v-if="!data.elements.length">{{ $t('ui.noRecordedAssets') }}</p>
+      <h2 id="assets-heading">{{ $t('project.assets', { count: premiere.elements.length }) }}</h2>
+      <p v-if="!premiere.elements.length">{{ $t('ui.noRecordedAssets') }}</p>
       <div v-else class="table-scroll">
         <table>
           <thead><tr><th scope="col">{{ $t('ui.elementId') }}</th><th scope="col">{{ $t('ui.filePath') }}</th><th scope="col">{{ $t('ui.type') }}</th><th scope="col">{{ $t('ui.size') }}</th><th scope="col">{{ $t('ui.assetBin') }}</th><th scope="col">{{ $t('ui.linkedProjects') }}</th><th scope="col">{{ $t('ui.analysis') }}</th><th scope="col">{{ $t('ui.source') }}</th></tr></thead>
           <tbody>
-            <tr v-for="element in data.elements" :key="element.element_id">
+            <tr v-for="element in premiere.elements" :key="element.element_id">
               <td><code>{{ element.element_id }}</code></td>
               <td class="path">{{ element.path ?? '—' }}</td>
               <td>{{ kindLabel(element.kind) }}</td>
               <td>{{ number(element.source_size_bytes, $t('ui.unitBytes')) }}</td>
               <td>
                 <ul v-if="element.bin_ids_by_project[projectId]?.length" class="asset-items">
-                  <li v-for="binId in element.bin_ids_by_project[projectId]" :key="binId" class="path">{{ binPath(binId) }}</li>
+                  <li v-for="binId in element.bin_ids_by_project[projectId]" :key="binId ?? undefined" class="path">{{ binPath(binId) }}</li>
                 </ul>
                 <span v-else>{{ $t('ui.unassigned') }}</span>
               </td>
               <td>
                 <ul class="asset-items">
                   <li v-for="id in element.project_ids" :key="id">
-                    <span v-if="id === projectId">{{ data.project.name }}</span>
+                    <span v-if="id === projectId">{{ premiere.project.name }}</span>
                     <a v-else :href="projectUrl(id)">{{ id }}</a>
                   </li>
                   <li v-for="id in element.ae_project_ids" :key="`ae-${id}`">
@@ -349,7 +373,7 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
     </section>
 
     <section aria-labelledby="element-heading">
-      <h2 id="element-heading">{{ $t('project.timeline', { sequences: sequences.length, assets: data.elements.length, clips: data.clips.length }) }}</h2>
+      <h2 id="element-heading">{{ $t('project.timeline', { sequences: sequences.length, assets: premiere.elements.length, clips: premiere.clips.length }) }}</h2>
       <p v-if="!sequences.length">{{ $t('ui.noSequences') }}</p>
       <article v-for="sequence in sequences" :key="sequence.sequence_id" class="panel sequence">
         <h3>{{ sequence.name || $t('ui.sequence') }}</h3>
@@ -360,26 +384,26 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
           <div v-if="sequence.settings?.audio_sample_rate"><dt>{{ $t('ui.sampleRate') }}</dt><dd>{{ number(sequence.settings.audio_sample_rate, ' Hz') }}</dd></div>
           <div v-if="sequence.settings?.audio_channel_count != null"><dt>{{ $t('ui.audioChannels') }}</dt><dd>{{ sequence.settings.audio_channel_count }}</dd></div>
           <div v-if="tickRange(sequence.settings?.in_ticks, sequence.settings?.out_ticks)">
-            <dt>{{ $t('ui.inOutPoints') }}</dt><dd>{{ tickRange(sequence.settings.in_ticks, sequence.settings.out_ticks) }}</dd>
+            <dt>{{ $t('ui.inOutPoints') }}</dt><dd>{{ tickRange(sequence.settings?.in_ticks, sequence.settings?.out_ticks) }}</dd>
           </div>
           <div v-if="sequence.settings?.work_area_enabled && tickRange(sequence.settings.work_area_in_ticks, sequence.settings.work_area_out_ticks)">
             <dt>{{ $t('ui.workArea') }}</dt><dd>{{ tickRange(sequence.settings.work_area_in_ticks, sequence.settings.work_area_out_ticks) }}</dd>
           </div>
         </dl>
-        <details v-if="Object.keys(sequence.tracks ?? {}).length" class="properties">
+        <details v-if="sequence.tracks && Object.keys(sequence.tracks).length" class="properties">
           <summary>{{ $t('project.tracks', { count: Object.keys(sequence.tracks).length }) }}</summary>
           <div class="table-scroll">
             <table>
               <thead><tr><th scope="col">{{ $t('ui.track') }}</th><th scope="col">{{ $t('ui.name') }}</th><th scope="col">{{ $t('ui.locked') }}</th><th scope="col">{{ $t('ui.muted') }}</th></tr></thead>
               <tbody>
                 <tr v-for="(entry, key) in sequence.tracks" :key="key">
-                  <td>{{ track(...key.split(':')) }}</td><td>{{ entry.name }}</td><td>{{ $t(entry.locked ? 'ui.yes' : 'ui.no') }}</td><td>{{ $t(entry.muted ? 'ui.yes' : 'ui.no') }}</td>
+                  <td>{{ track(key.split(':')[0], key.split(':')[1]) }}</td><td>{{ entry.name }}</td><td>{{ $t(entry.locked ? 'ui.yes' : 'ui.no') }}</td><td>{{ $t(entry.muted ? 'ui.yes' : 'ui.no') }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </details>
-        <details v-if="Object.keys(sequence.transitions ?? {}).length" class="properties">
+        <details v-if="sequence.transitions && Object.keys(sequence.transitions).length" class="properties">
           <summary>{{ $t('project.transitions', { count: Object.keys(sequence.transitions).length }) }}</summary>
           <div class="table-scroll">
             <table>
@@ -475,9 +499,9 @@ const track = (type, index) => `${{ video: 'V', audio: 'A', caption: 'C' }[type]
       </details>
     </section>
 
-    <section v-if="!isAE" class="panel" aria-labelledby="project-operations">
+    <section v-if="premiere" class="panel" aria-labelledby="project-operations">
       <h2 id="project-operations">{{ $t('ui.operations') }}</h2>
-      <OperationTable :operations="data.operations" :show-project="false" />
+      <OperationTable :operations="premiere.operations" :show-project="false" />
     </section>
   </template>
 </template>

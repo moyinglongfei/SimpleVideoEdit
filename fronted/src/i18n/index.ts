@@ -12,7 +12,7 @@ export const i18n = createI18n({
   messages: { en, 'zh-CN': zhCN },
 })
 
-export function setLanguage(locale) {
+export function setLanguage(locale: 'en' | 'zh-CN') {
   i18n.global.locale.value = locale
   document.documentElement.lang = locale
   localStorage.setItem(preferenceKey, locale)

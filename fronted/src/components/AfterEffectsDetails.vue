@@ -1,33 +1,37 @@
-<script setup>
+<script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { aeProjectUrl, date, kindLabel, number, projectUrl, translatedLabel } from '../utils/catalogFormat.js'
+import { aeProjectUrl, date, kindLabel, number, projectUrl, translatedLabel } from '../utils/catalogFormat'
 
-const props = defineProps({ project: { type: Object, required: true } })
+import type { components } from '../composables/useApi/generated'
+
+type Schemas = components['schemas']
+
+const props = defineProps<{ project: Schemas['AfterEffectsDetails'] }>()
 const { t } = useI18n()
 const compositions = computed(() => props.project.compositions ?? [])
 const compNames = computed(() => new Map(compositions.value.map((comp) => [comp.comp_id, comp.name])))
-const compName = (id) => id == null ? '—' : (compNames.value.get(id) ?? t('ae.composition', { id }))
+const compName = (id: number | null) => id == null ? '—' : (compNames.value.get(id) ?? t('ae.composition', { id }))
 const folders = computed(() => props.project.folders ?? [])
 const folderPaths = computed(() => {
   const byId = new Map(folders.value.map((folder) => [folder.folder_id, folder]))
   return new Map(folders.value.map((folder) => {
     const names = [], seen = new Set()
-    let current = folder
+    let current: typeof folder | undefined = folder
     while (current && !seen.has(current.folder_id)) {
       names.unshift(current.name)
       seen.add(current.folder_id)
-      current = byId.get(current.parent_folder_id)
+      current = current.parent_folder_id === null ? undefined : byId.get(current.parent_folder_id)
     }
     return [folder.folder_id, names.join(' / ')]
   }))
 })
-const folderPath = (id) => folderPaths.value.get(id) ?? t('ae.folder', { id })
-const layerName = (layers, id) => layers.find((layer) => layer.layer_id === id)?.name ?? t('ae.layer', { id })
-const seconds = (value) => number(value, t('ui.unitSeconds'))
-const display = (value) => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-const pathLabel = (path) => path?.join(' / ') || '—'
-const easeLabel = (handles) => handles?.map(({ speed, influence }) =>
+const folderPath = (id: number) => folderPaths.value.get(id) ?? t('ae.folder', { id })
+const layerName = (layers: Schemas['Layer'][], id: number) => layers.find((layer) => layer.layer_id === id)?.name ?? t('ae.layer', { id })
+const seconds = (value: number | null | undefined) => number(value, t('ui.unitSeconds'))
+const display = (value: unknown) => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+const pathLabel = (path?: (string | number)[]) => path?.join(' / ') || '—'
+const easeLabel = (handles?: Schemas['KeyframeEase'][]) => handles?.map(({ speed, influence }) =>
   `${number(speed)} / ${number(influence, '%')}`).join(' · ') || '—'
 </script>
 

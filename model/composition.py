@@ -1,13 +1,16 @@
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 from pydantic import Field, model_validator
 
 from utils.time import FRAME_RATES
 
-from .layer import NonnegativeSeconds, PlaceLayerArgs
+from .layer import Layer, NonnegativeSeconds, PlaceLayerArgs
 from .ae_project import CompId, AeReadProjectArgs, SwitchCompositionArgs
 
 
+# 输入模型
+
+# `create_composition` 的参数，描述新合成的尺寸、帧率和时长。
 class CreateCompositionArgs(AeReadProjectArgs):
     comp_name: str = Field(pattern=r"\S", description="新合成的名称。")
     width: int = Field(default=1920, ge=4, le=30000)
@@ -27,11 +30,13 @@ class CreateCompositionArgs(AeReadProjectArgs):
         return self
 
 
+# `place_precomposition` 的参数，用于将已有合成放到另一个合成里。
 class PlacePrecompositionArgs(PlaceLayerArgs):
     source_comp_id: CompId = Field(description="作为图层来源的合成 ID。")
     source_start_seconds: NonnegativeSeconds = 0
 
 
+# `precompose_layers` 的参数，用于把选中的图层移入新预合成。
 class PrecomposeLayersArgs(SwitchCompositionArgs):
     layer_ids: list[CompId] = Field(min_length=1, description="要移入新预合成的稳定图层 ID。")
     comp_name: str = Field(pattern=r"\S", description="新预合成的名称。")
@@ -43,6 +48,7 @@ class PrecomposeLayersArgs(SwitchCompositionArgs):
         return self
 
 
+# `ae_capture_frame` 的参数，用于指定要预览的合成和时间。
 class AeCaptureFrameArgs(AeReadProjectArgs):
     comp_id: CompId | None = Field(default=None, description="可选。核对当前活动合成。")
     time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
@@ -56,3 +62,21 @@ class AeCaptureFrameArgs(AeReadProjectArgs):
         if self.time_seconds is not None and self.times_seconds is not None:
             raise ValueError("请在 time_seconds 和 times_seconds 中选择一项。")
         return self
+
+
+# FastAPI 响应模型
+
+# AE 工程详情 `compositions` 中的单个合成，包含画布信息和图层列表。
+class Composition(TypedDict):
+    comp_id: int
+    name: str
+    width: int
+    height: int
+    pixel_aspect: float
+    duration_seconds: float
+    frame_rate: float
+    layer_count: int
+    display_start_seconds: float
+    drop_frame: bool
+    parent_comp_ids: list[int] | None
+    layers: list[Layer]

@@ -1,10 +1,12 @@
-<script setup>
-import { date, translatedLabel } from '../utils/catalogFormat.js'
+<script setup lang="ts">
+import { date, translatedLabel } from '../utils/catalogFormat'
 
-defineProps({
-  operations: { type: Array, required: true },
-  showProject: { type: Boolean, default: true },
-})
+import type { components } from '../composables/useApi/generated'
+
+withDefaults(defineProps<{
+  operations: components['schemas']['OperationRecord'][]
+  showProject?: boolean
+}>(), { showProject: true })
 
 </script>
 

@@ -1,9 +1,11 @@
-export function polygonCenter(vertices) {
+export type Vertex = [number, number]
+
+export function polygonCenter(vertices: readonly Vertex[]) {
   if (!vertices.length) return { x: 0, y: 0 }
 
   const scale = vertices.reduce((max, [x, y]) => Math.max(max, Math.abs(x), Math.abs(y)), 1)
   const [originX, originY] = vertices[0].map((coordinate) => coordinate / scale)
-  let [previousX, previousY] = vertices.at(-1)
+  let [previousX, previousY] = vertices[vertices.length - 1]
   previousX = previousX / scale - originX
   previousY = previousY / scale - originY
   let twiceArea = 0, momentX = 0, momentY = 0

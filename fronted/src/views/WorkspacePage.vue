@@ -1,45 +1,56 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import OperationTable from '../components/OperationTable.vue'
-import { useApi } from '../composables/useApi/index.js'
-import { useLifecycle } from '../composables/useLifecycle.js'
-import { aeProjectUrl, date, projectUrl, translatedLabel } from '../utils/catalogFormat.js'
+import { useApi } from '../composables/useApi/index'
+import { useLifecycle } from '../composables/useLifecycle'
+import { aeProjectUrl, date, projectUrl, translatedLabel } from '../utils/catalogFormat'
 
-const workspaces = ref(null)
-const hostTimelines = ref(null)
+import type { Ref } from 'vue'
+import type { components, paths } from '../composables/useApi/generated'
+
+type Schemas = components['schemas']
+type Host = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout']['get']['parameters']['path']['project_type']
+type HostTimelines = paths['/api/workspace/host-timelines']['get']['responses'][200]['content']['application/json']
+type WorkspacePatch = paths['/api/workspaces']['post']['requestBody']['content']['application/json']
+  & paths['/api/workspaces/{workspace_id}']['patch']['requestBody']['content']['application/json']
+type Operation = Schemas['OperationRecord']
+type DownloadLogin = Schemas['DownloadLogin']
+
+const workspaces = ref<Schemas['Workspace'][] | null>(null)
+const hostTimelines = ref<HostTimelines | null>(null)
 const hostStateError = ref(false)
-const prProjects = ref([])
-const aeProjects = ref([])
-const workspaceId = ref(null)
+const prProjects = ref<Schemas['PremiereSummary'][]>([])
+const aeProjects = ref<Schemas['AfterEffectsSummary'][]>([])
+const workspaceId = ref<string | null>(null)
 const prProjectId = ref('')
 const aeProjectId = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const connectionError = ref(false)
-const operations = ref(null)
+const operations = ref<Operation[] | null>(null)
 const historyError = ref(false)
-const older = ref(null)
+const older = ref<Operation[] | null>(null)
 const hasMore = ref(true)
 const loadingOlder = ref(false)
 const olderError = ref(false)
-const downloadLogins = ref([])
-const loginBusy = ref({})
-const loginErrors = ref({})
-const youtubeLogin = ref(null)
+const downloadLogins = ref<DownloadLogin[]>([])
+const loginBusy = ref<Record<string, boolean>>({})
+const loginErrors = ref<Record<string, string>>({})
+const youtubeLogin = ref<Schemas['YoutubeLogin'] | null>(null)
 const youtubeBusy = ref(false)
 const youtubeError = ref('')
 const { t } = useI18n()
 const pageSize = 30
 const controller = new AbortController()
 const api = useApi({ signal: controller.signal })
-let expiryTimer
-const generations = new Map()
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+const generations = new Map<string, number>()
 let workspaceGeneration = 0
 let youtubeGeneration = 0
 
 const { workspace, setWorkspace, subscribe } = useLifecycle()
-const adobeHosts = [
+const adobeHosts: { id: Host; name: string; link: string; timeline: string }[] = [
   { id: 'pr', name: 'Premiere Pro', link: 'Pymiere Link', timeline: 'ui.sequence' },
   { id: 'ae', name: 'After Effects', link: 'AE Link', timeline: 'ui.activeComposition' },
 ]
@@ -47,14 +58,14 @@ const activePR = computed(() => prProjects.value.find((project) => project.proje
 const activeAE = computed(() => aeProjects.value.find((project) => project.project_id === workspace.value?.ae_project_id))
 const youtubeSession = computed(() => youtubeLogin.value?.session)
 const youtubeActive = computed(() => ['opening', 'awaiting_confirmation', 'saving', 'retrying_download', 'cancelling']
-  .includes(youtubeSession.value?.status))
+  .includes(youtubeSession.value?.status ?? ''))
 
 const visibleOperations = computed(() => {
   const rows = [...(older.value ?? []), ...(operations.value ?? [])]
   return [...new Map(rows.map((row) => [row.id, row])).values()].sort((a, b) => b.id - a.id)
 })
 
-async function load(key, request, apply, error) {
+async function load<T>(key: string, request: () => Promise<T>, apply: (result: T) => void, error?: Ref<boolean>) {
   const generation = (generations.get(key) ?? 0) + 1
   generations.set(key, generation)
   const current = () => !controller.signal.aborted && generations.get(key) === generation
@@ -68,7 +79,7 @@ async function load(key, request, apply, error) {
   }
 }
 
-function connectionStatus(host) {
+function connectionStatus(host: { id: Host }) {
   if (hostStateError.value) return 'workspace.hostUnavailable'
   const status = hostTimelines.value?.status?.[host.id]
   if (!status) return 'ui.loading'
@@ -86,7 +97,7 @@ function refreshDownloads() {
   })
 }
 
-function refreshWorkspace(changed = () => true) {
+function refreshWorkspace(changed: (key: string) => boolean = () => true) {
   const generation = workspaceGeneration
   const loginGeneration = youtubeGeneration
   if (changed('workspace')) load('workspace', api.listWorkspaces, (rows) => {
@@ -120,7 +131,7 @@ function refreshWorkspace(changed = () => true) {
   }, historyError)
 }
 
-async function handleYoutubeLogin(action, requestId = null) {
+async function handleYoutubeLogin(action: 'start' | 'confirm' | 'cancel' | 'forget', requestId: string | null = null) {
   if (youtubeBusy.value) return
   youtubeBusy.value = true
   youtubeError.value = ''
@@ -129,17 +140,13 @@ async function handleYoutubeLogin(action, requestId = null) {
   try {
     if (action === 'forget') {
       youtubeLogin.value = await api.forgetYoutubeLogin()
-    } else {
-      const send = {
-        start: () => api.startYoutubeLogin(requestId),
-        confirm: () => api.confirmYoutubeLogin(sessionId),
-        cancel: () => api.cancelYoutubeLogin(sessionId),
-      }[action]
-      const session = await send()
-      youtubeLogin.value = { ...youtubeLogin.value, session }
+      return
     }
+    const session = action === 'start' ? await api.startYoutubeLogin(requestId)
+      : sessionId && await (action === 'confirm' ? api.confirmYoutubeLogin(sessionId) : api.cancelYoutubeLogin(sessionId))
+    if (session) youtubeLogin.value = { credential_updated_at: youtubeLogin.value?.credential_updated_at ?? null, session }
   } catch (error) {
-    if (!controller.signal.aborted) youtubeError.value = error.message
+    if (!controller.signal.aborted) youtubeError.value = error instanceof Error ? error.message : String(error)
   } finally {
     youtubeGeneration++
     youtubeBusy.value = false
@@ -147,7 +154,7 @@ async function handleYoutubeLogin(action, requestId = null) {
   }
 }
 
-async function handleDownloadLogin(request, form = null) {
+async function handleDownloadLogin(request: DownloadLogin, form: HTMLFormElement | null = null) {
   const id = request.request_id
   if (loginBusy.value[id]) return
   loginBusy.value[id] = true
@@ -163,13 +170,13 @@ async function handleDownloadLogin(request, form = null) {
     }
     await refreshDownloads()
   } catch (error) {
-    if (!controller.signal.aborted) loginErrors.value[id] = error.message
+    if (!controller.signal.aborted) loginErrors.value[id] = error instanceof Error ? error.message : String(error)
   } finally {
     loginBusy.value[id] = false
   }
 }
 
-function chooseWorkspace(id) {
+function chooseWorkspace(id: string) {
   workspaceId.value = id
   const selected = workspaces.value?.find((row) => row.workspace_id === id)
   prProjectId.value = selected?.pr_project_id ?? ''
@@ -185,7 +192,7 @@ async function applyWorkspace() {
   try {
     const id = workspaceId.value
     const selected = workspaces.value?.find((row) => row.workspace_id === id)
-    const changes = {}
+    const changes: WorkspacePatch = {}
     if (prProjectId.value !== (selected?.pr_project_id ?? '')) changes.pr_project_id = prProjectId.value || null
     if (aeProjectId.value !== (selected?.ae_project_id ?? '')) changes.ae_project_id = aeProjectId.value || null
     const updated = await api.saveWorkspace(id, changes)
@@ -195,7 +202,7 @@ async function applyWorkspace() {
       .map((row) => ({ ...row, is_current: false }))]
     chooseWorkspace(updated.workspace_id)
   } catch (error) {
-    if (!controller.signal.aborted) saveError.value = error.message
+    if (!controller.signal.aborted) saveError.value = error instanceof Error ? error.message : String(error)
   } finally {
     saving.value = false
   }
@@ -241,8 +248,8 @@ onUnmounted(() => {
         </div>
         <p v-if="!hostStateError && hostTimelines?.status?.[host.id]?.bridge_ready">
           <small>{{ $t(host.timeline) }}</small>
-          <span v-if="hostTimelines[host.id]" :title="hostTimelines[host.id].project_path ?? undefined">
-            {{ hostTimelines[host.id].name || hostTimelines[host.id].id }}
+          <span v-if="hostTimelines[host.id]" :title="hostTimelines[host.id]?.project_path ?? undefined">
+            {{ hostTimelines[host.id]?.name || hostTimelines[host.id]?.id }}
           </span>
           <span v-else>{{ $t('workspace.noLiveTimeline') }}</span>
         </p>
@@ -266,7 +273,7 @@ onUnmounted(() => {
       <p v-else>{{ $t('ui.noWorkspace') }}</p>
       <form class="workspace-form" @submit.prevent="applyWorkspace">
         <label>{{ $t('nav.workspace') }}
-          <select :value="workspaceId" :disabled="saving" @change="chooseWorkspace($event.target.value)">
+          <select :value="workspaceId" :disabled="saving" @change="chooseWorkspace(($event.target as HTMLSelectElement).value)">
             <option value="">{{ $t('ui.newWorkspace') }}</option>
             <option v-for="row in workspaces" :key="row.workspace_id" :value="row.workspace_id">
               {{ row.workspace_id }}{{ row.is_current ? $t('ui.currentSuffix') : '' }}
@@ -313,7 +320,7 @@ onUnmounted(() => {
         </button>
         <button v-if="youtubeSession?.status === 'awaiting_confirmation'" type="button" :disabled="youtubeBusy"
           @click="handleYoutubeLogin('confirm')">{{ $t('ui.youtubeConfirm') }}</button>
-        <button v-if="['opening', 'awaiting_confirmation'].includes(youtubeSession?.status)" type="button"
+        <button v-if="['opening', 'awaiting_confirmation'].includes(youtubeSession?.status ?? '')" type="button"
           :disabled="youtubeBusy" @click="handleYoutubeLogin('cancel')">{{ $t('ui.youtubeCancel') }}</button>
         <button v-if="youtubeLogin?.credential_updated_at && !youtubeActive" type="button" :disabled="youtubeBusy"
           @click="handleYoutubeLogin('forget')">{{ $t('ui.youtubeForget') }}</button>
@@ -324,7 +331,7 @@ onUnmounted(() => {
       <span aria-live="polite">{{ translatedLabel('download', request.status) }}</span>
       <small>{{ $t('workspace.request', { id: request.request_id.slice(0, 8) }) }}</small>
       <form v-if="request.status === 'awaiting_cookies'" class="workspace-form"
-        @submit.prevent="handleDownloadLogin(request, $event.currentTarget)">
+        @submit.prevent="handleDownloadLogin(request, $event.currentTarget as HTMLFormElement)">
         <button v-if="request.browser_login === 'youtube'" type="button" :disabled="youtubeBusy || youtubeActive"
           @click="handleYoutubeLogin('start', request.request_id)">{{ $t('ui.youtubeRetry') }}</button>
         <label>{{ $t('ui.cookieFile') }}

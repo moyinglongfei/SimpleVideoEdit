@@ -1,28 +1,48 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import LayoutCanvas from '../components/LayoutCanvas.vue'
-import { useApi } from '../composables/useApi/index.js'
-import { useLifecycle } from '../composables/useLifecycle.js'
-import { aeProjectUrl, number, projectUrl } from '../utils/catalogFormat.js'
-import { polygonCenter } from '../utils/layoutGeometry.js'
+import { useApi } from '../composables/useApi/index'
+import { useLifecycle } from '../composables/useLifecycle'
+import { aeProjectUrl, number, projectUrl } from '../utils/catalogFormat'
+import { polygonCenter } from '../utils/layoutGeometry'
 
-const props = defineProps({ initialHost: String, initialProjectId: String, initialItemId: String })
+import type { components, paths } from '../composables/useApi/generated'
+import type { Vertex } from '../utils/layoutGeometry'
+
+type Schemas = components['schemas']
+type LayoutRead = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout']['get']
+type Host = LayoutRead['parameters']['path']['project_type']
+type LayoutResponse = LayoutRead['responses'][200]['content']['application/json']
+type HistoryAction = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout/{action}']['post']['parameters']['path']['action']
+
+interface ProjectChoice { key: string; host: Host; id: string; name: string }
+interface CanvasChoice {
+  projectId: string
+  name: string | null
+  width: number
+  height: number
+  compId: number | null
+  sequenceId: string | null
+}
+
+const props = defineProps<{ initialHost?: Host; initialProjectId?: string; initialItemId?: string }>()
 const { t } = useI18n()
 const api = useApi()
 const lifecycle = useLifecycle()
-const projects = ref([])
+const projects = ref<ProjectChoice[]>([])
 const projectKey = ref('')
-const projectData = ref(null)
+const projectData = ref<Schemas['PremiereDetails'] | Schemas['AfterEffectsDetails'] | null>(null)
 const itemId = ref('')
 const canvasKey = ref('')
-const linkedCanvas = ref(null)
-const revision = ref(null)
-const sceneId = ref(null)
-const historyAvailable = ref({})
-const regions = ref([])
-const selected = ref(null)
-const draft = ref(null)
+const linkedCanvas = ref<CanvasChoice | null>(null)
+const revision = ref<string | null>(null)
+const sceneId = ref<string | null>(null)
+const historyAvailable = ref<Partial<Record<HistoryAction, boolean>>>({})
+const historyActions = ['undo', 'redo'] as const
+const regions = ref<(Schemas['LayoutRegion'] & { center: ReturnType<typeof polygonCenter> })[]>([])
+const selected = ref<number | null>(null)
+const draft = ref<Vertex[] | null>(null)
 const dirty = ref(false)
 const saving = ref(false)
 const reloading = ref(0)
@@ -34,11 +54,11 @@ const problem = ref('')
 const saved = ref(false)
 const catalogRequest = new AbortController()
 
-const keyForProject = (host, id) => `${host}:${id}`
-const keyForCanvas = ({ projectId, compId, sequenceId }) => JSON.stringify([projectId, compId ?? null, sequenceId ?? null])
+const keyForProject = (host: Host, id: string | null | undefined) => `${host}:${id}`
+const keyForCanvas = ({ projectId, compId, sequenceId }: CanvasChoice) => JSON.stringify([projectId, compId ?? null, sequenceId ?? null])
 const project = computed(() => projects.value.find((choice) => choice.key === projectKey.value))
 const projectLink = computed(() => project.value?.host === 'ae'
-  ? aeProjectUrl(project.value.id) : projectUrl(project.value.id))
+  ? aeProjectUrl(project.value.id) : project.value && projectUrl(project.value.id))
 const chapters = computed(() => (projectData.value?.scripts ?? []).flatMap((script) =>
   script.chapters.filter((chapter) => chapter.items.length).map((chapter) => ({
     id: chapter.chapter_id, name: `${script.name} / ${chapter.name}`, items: chapter.items,
@@ -46,20 +66,25 @@ const chapters = computed(() => (projectData.value?.scripts ?? []).flatMap((scri
 const item = computed(() => chapters.value.flatMap((chapter) => chapter.items)
   .find((entry) => entry.script_item_id === itemId.value))
 const canvases = computed(() => {
-  const { host, id } = project.value ?? {}
-  const isAE = host === 'ae'
-  const rows = (isAE ? projectData.value?.compositions : projectData.value?.sequences) ?? []
-  const choices = rows.filter((row) => row.width > 0 && row.height > 0).map((row) => ({
-    projectId: id, name: row.name, width: row.width, height: row.height,
-    compId: isAE ? row.comp_id : null, sequenceId: isAE ? null : row.sequence_id,
-  }))
-  if (linkedCanvas.value && !choices.some((entry) => keyForCanvas(entry) === keyForCanvas(linkedCanvas.value))) {
-    choices.push(linkedCanvas.value)
+  const choices: CanvasChoice[] = []
+  const currentProject = project.value
+  const data = projectData.value
+  if (currentProject && data) {
+    const rows = 'compositions' in data ? data.compositions : data.sequences
+    for (const row of rows) {
+      if (row.width == null || row.height == null || row.width <= 0 || row.height <= 0) continue
+      choices.push({
+        projectId: currentProject.id, name: row.name, width: row.width, height: row.height,
+        compId: 'comp_id' in row ? row.comp_id : null, sequenceId: 'sequence_id' in row ? row.sequence_id : null,
+      })
+    }
   }
+  const linked = linkedCanvas.value
+  if (linked && !choices.some((entry) => keyForCanvas(entry) === keyForCanvas(linked))) choices.push(linked)
   return choices
 })
 const canvas = computed(() => canvases.value.find((entry) => keyForCanvas(entry) === canvasKey.value))
-const currentRegion = computed(() => regions.value[selected.value])
+const currentRegion = computed(() => selected.value === null ? undefined : regions.value[selected.value])
 const canSave = computed(() => dirty.value && !saving.value && revision.value !== null && canvas.value
   && draft.value === null && regions.value.every((region) => region.name.trim()))
 
@@ -67,26 +92,27 @@ function confirmDiscard() {
   return (!dirty.value && draft.value === null) || window.confirm(t('layout.discard'))
 }
 
-function changeChoice(event, target, next) {
+function changeChoice(event: Event, target: string, next: (value: string) => void) {
+  const select = event.target as HTMLSelectElement
   if (!confirmDiscard()) {
-    event.target.value = target
+    select.value = target
     return
   }
-  next(event.target.value)
+  next(select.value)
 }
 
-function warnUnloaded(event) {
+function warnUnloaded(event: BeforeUnloadEvent) {
   if (!dirty.value && draft.value === null && !saving.value) return
   event.preventDefault()
   event.returnValue = ''
 }
 
-const catalogs = { pr: [], ae: [] }
+const catalogs: Record<Host, ProjectChoice[]> = { pr: [], ae: [] }
 const catalogErrors = new Set()
-const requests = new Map()
+const requests = new Map<string, AbortController>()
 let checkAfterSave = false
 
-async function latest(key, read, apply, fail) {
+async function latest<T>(key: string, read: (options: { signal: AbortSignal }) => Promise<T>, apply: (result: T) => void, fail: () => void) {
   requests.get(key)?.abort()
   const controller = new AbortController()
   requests.set(key, controller)
@@ -100,11 +126,11 @@ async function latest(key, read, apply, fail) {
   }
 }
 
-function refreshCatalog(host) {
+function refreshCatalog(host: Host) {
   return latest(host, (options) => api.listProjects(host, options), (rows) => {
     catalogs[host] = rows.map((row) => ({
       key: keyForProject(host, row.project_id), host, id: row.project_id,
-      name: host === 'ae' ? row.project_name : row.name,
+      name: 'project_name' in row ? row.project_name : row.name,
     }))
     catalogErrors.delete(host)
   }, () => catalogErrors.add(host))
@@ -113,7 +139,7 @@ function refreshCatalog(host) {
 function mergeCatalog() {
   catalogError.value = catalogErrors.size > 0
   const available = [...catalogs.pr, ...catalogs.ae]
-  const preferred = project.value ?? (props.initialProjectId ? {
+  const preferred = project.value ?? (props.initialProjectId && props.initialHost ? {
     key: keyForProject(props.initialHost, props.initialProjectId), host: props.initialHost,
     id: props.initialProjectId, name: props.initialProjectId,
   } : null)
@@ -136,6 +162,7 @@ onMounted(async () => {
 })
 
 function readProject() {
+  if (!project.value) return
   const { host, id } = project.value
   latest('project', (options) => api.getProject(host, id, options), (data) => {
     loadingProject.value = false
@@ -161,6 +188,7 @@ function checkLayout() {
     checkAfterSave = true
     return
   }
+  if (!project.value) return
   const { host, id } = project.value
   const selectedId = itemId.value
   if (!selectedId) return
@@ -186,7 +214,7 @@ function checkLayout() {
 }
 
 const unsubscribe = lifecycle.subscribe((changed) => {
-  const hosts = ['pr', 'ae'].filter((host) => changed('project:' + host))
+  const hosts = (['pr', 'ae'] as const).filter((host) => changed('project:' + host))
   if (hosts.length) Promise.all(hosts.map(refreshCatalog)).then(() => {
     if (!catalogRequest.signal.aborted && !loadingCatalog.value) mergeCatalog()
   })
@@ -216,25 +244,25 @@ watch(projectKey, () => {
   if (project.value) readProject()
 })
 
-function applyLayout({ scene_layout: scene, revision: currentRevision, can_undo, can_redo }) {
-  sceneId.value = scene?.scene_layout_id
+function applyLayout({ scene_layout: scene, revision: currentRevision, can_undo, can_redo }: LayoutResponse) {
+  sceneId.value = scene?.scene_layout_id ?? null
   historyAvailable.value = { undo: can_undo, redo: can_redo }
-  linkedCanvas.value = scene?.width > 0 && scene?.height > 0 ? {
+  linkedCanvas.value = scene?.width != null && scene.height != null && scene.width > 0 && scene.height > 0 ? {
     projectId: scene.project_id, width: scene.width, height: scene.height,
-    compId: scene.comp_id, sequenceId: scene.sequence_id,
+    compId: scene.comp_id ?? null, sequenceId: scene.sequence_id ?? null,
     name: `${scene.comp_id != null ? 'AE' : 'PR'} · ${scene.comp_id ?? scene.sequence_id}`,
   } : null
   const active = lifecycle.workspace.value
   const target = linkedCanvas.value ?? canvases.value.find((entry) =>
-    entry.compId != null ? entry.projectId === active?.ae_project_id && entry.compId === active.ae_comp_id
-      : entry.projectId === active?.pr_project_id && entry.sequenceId === active.pr_sequence_id) ?? canvases.value[0]
+    entry.compId != null ? entry.projectId === active?.ae_project_id && entry.compId === active?.ae_comp_id
+      : entry.projectId === active?.pr_project_id && entry.sequenceId === active?.pr_sequence_id) ?? canvases.value[0]
   canvasKey.value = target ? keyForCanvas(target) : ''
   regions.value = (scene?.layouts ?? []).map(({ layout_id, name, vertices, center_x, center_y }) => ({
     layout_id, name, vertices, center: center_x != null && center_y != null
       ? { x: center_x, y: center_y } : polygonCenter(vertices),
   }))
   revision.value = currentRevision
-  if (selected.value >= regions.value.length) selected.value = null
+  if (selected.value !== null && selected.value >= regions.value.length) selected.value = null
   dirty.value = false
 }
 
@@ -261,13 +289,13 @@ function markDirty() {
   saved.value = false
 }
 
-function changeCanvas(key) {
+function changeCanvas(key: string) {
   const previous = canvas.value
   canvasKey.value = key
   if (previous && canvas.value) {
     const { width, height } = canvas.value
     regions.value = regions.value.map((region) => {
-      const vertices = region.vertices.map(([x, y]) => [
+      const vertices = region.vertices.map<Vertex>(([x, y]) => [
         Math.round(x * width / previous.width * 100) / 100,
         Math.round(y * height / previous.height * 100) / 100,
       ])
@@ -278,7 +306,7 @@ function changeCanvas(key) {
   markDirty()
 }
 
-function addRegion(vertices) {
+function addRegion(vertices: Vertex[]) {
   const names = new Set(regions.value.map((region) => region.name))
   let index = 1
   while (names.has(t('layout.defaultRegion', { index }))) index++
@@ -289,62 +317,68 @@ function addRegion(vertices) {
 }
 
 function addRectangle() {
+  if (!canvas.value) return
   const { width, height } = canvas.value
   const [left, right, top, bottom] = [width * 0.3, width * 0.7, height * 0.3, height * 0.7].map(Math.round)
   addRegion([[left, top], [right, top], [right, bottom], [left, bottom]])
 }
 
-function changeRegion(index, vertices) {
+function changeRegion(index: number, vertices: Vertex[]) {
   Object.assign(regions.value[index], { vertices, center: polygonCenter(vertices) })
   selected.value = index
   markDirty()
 }
 
-function changeCoordinate(event, position, axis) {
-  const value = event.target.valueAsNumber
+function changeCoordinate(event: Event, position: number, axis: 0 | 1) {
+  if (!currentRegion.value || selected.value === null) return
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
   const previous = currentRegion.value.vertices[position][axis]
   if (!Number.isFinite(value)) {
-    event.target.value = previous
+    input.value = String(previous)
     return
   }
   if (previous === value) return
-  const vertices = currentRegion.value.vertices.map((point, index) => index !== position ? point
+  const vertices = currentRegion.value.vertices.map<Vertex>((point, index) => index !== position ? point
     : [axis === 0 ? value : point[0], axis === 1 ? value : point[1]])
   changeRegion(selected.value, vertices)
 }
 
 function removeRegion() {
+  if (selected.value === null) return
   regions.value.splice(selected.value, 1)
   selected.value = regions.value.length ? Math.min(selected.value, regions.value.length - 1) : null
   markDirty()
 }
 
-function canRestore(action) {
+function canRestore(action: HistoryAction) {
   return historyAvailable.value[action] && !saving.value && !dirty.value && draft.value === null
 }
 
-async function updateLayout(action) {
+async function updateLayout(action: 'save' | HistoryAction) {
   const save = action === 'save'
-  if (save ? !canSave.value : !canRestore(action)) return
+  const target = canvas.value
+  const currentRevision = revision.value
+  if (!project.value || currentRevision === null || (save ? !target || !canSave.value : !canRestore(action))) return
   const { host, id } = project.value
   requests.get('layout')?.abort()
   saving.value = true
   problem.value = ''
   try {
-    if (save) {
-      const { projectId, compId, sequenceId } = canvas.value
+    if (action === 'save' && target) {
+      const { projectId, compId, sequenceId } = target
       applyLayout(await api.saveScriptItemLayout(host, id, itemId.value, {
-        revision: revision.value, canvas_project_id: projectId,
+        revision: currentRevision, canvas_project_id: projectId,
         ...(compId != null ? { comp_id: compId } : { sequence_id: sequenceId }),
         layouts: regions.value.map(({ layout_id, name, vertices }) => ({ layout_id, name: name.trim(), vertices })),
       }))
-    } else {
-      applyLayout(await api.restoreScriptItemLayout(host, id, itemId.value, action, revision.value))
+    } else if (action !== 'save') {
+      applyLayout(await api.restoreScriptItemLayout(host, id, itemId.value, action, { revision: currentRevision }))
       selected.value = null
     }
     saved.value = true
   } catch (error) {
-    problem.value = error.status === 409 ? 'layout.conflict' : save ? 'layout.saveError' : 'layout.historyError'
+    problem.value = error instanceof Error && 'status' in error && error.status === 409 ? 'layout.conflict' : save ? 'layout.saveError' : 'layout.historyError'
   } finally {
     saving.value = false
     if (checkAfterSave && !catalogRequest.signal.aborted) {
@@ -364,7 +398,7 @@ async function updateLayout(action) {
     <div class="save-controls">
       <span v-if="saved" role="status">{{ $t('layout.saved') }}</span>
       <span v-else-if="dirty">{{ $t('layout.unsaved') }}</span>
-      <button v-for="action in ['undo', 'redo']" :key="action" type="button" :disabled="!canRestore(action)"
+      <button v-for="action in historyActions" :key="action" type="button" :disabled="!canRestore(action)"
         :title="$t('layout.historyHint')" @click="updateLayout(action)">{{ $t(`layout.${action}`) }}</button>
       <button class="primary" type="button" :disabled="!canSave" @click="updateLayout('save')">
         {{ $t(saving ? 'ui.saving' : 'ui.save') }}
@@ -396,7 +430,7 @@ async function updateLayout(action) {
     <label>
       <span>{{ $t('layout.canvas') }}</span>
       <select :value="canvasKey" :disabled="saving || loadingItem || draft !== null || revision === null || !canvases.length"
-        @change="changeCanvas($event.target.value)">
+        @change="changeCanvas(($event.target as HTMLSelectElement).value)">
         <option v-if="!canvasKey" value="" disabled>{{ $t('layout.selectCanvas') }}</option>
         <option v-for="entry in canvases" :key="keyForCanvas(entry)" :value="keyForCanvas(entry)">
           {{ entry.name }} · {{ entry.width }} × {{ entry.height }}

@@ -1,8 +1,10 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NotRequired, TypedDict
 
-from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from .ae_project import CompId, SwitchCompositionArgs
+
+# 共用值类型及输入模型
 
 Finite = Annotated[float, Field(allow_inf_nan=False)]
 LayerTime = Annotated[float, Field(ge=-10800, le=10800, allow_inf_nan=False)]
@@ -22,6 +24,7 @@ def _valid_stretch(value: float) -> float:
     return value
 
 
+# 嵌在放置和更新图层的参数中，描述位置、比例、旋转等变换。
 class LayerTransformArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -32,10 +35,12 @@ class LayerTransformArgs(BaseModel):
     opacity_percent: Opacity | None = None
 
 
+# 图层删除、效果和关键帧工具共用的合成及图层定位参数。
 class LayerArgs(SwitchCompositionArgs):
     layer_id: CompId = Field(description="AE 的稳定图层 ID，可从 ae_read_project 获取。")
 
 
+# 放置元素或预合成的基础参数，描述目标合成、时间和图层变换。
 class PlaceLayerArgs(SwitchCompositionArgs):
     layer_name: str | None = Field(default=None, pattern=r"\S")
     placement_seconds: NonnegativeSeconds = Field(
@@ -46,11 +51,13 @@ class PlaceLayerArgs(SwitchCompositionArgs):
     transform: LayerTransformArgs | None = None
 
 
+# `copy_layer` 的参数，可在原合成内复制，也可指定目标合成。
 class CopyLayerArgs(LayerArgs):
     target_comp_id: CompId | None = Field(default=None, description="目标合成 ID，省略时在原合成内复制。")
     target_index: int | None = Field(default=None, ge=1, description="目标图层顺序，顶部为 1。")
 
 
+# `move_layer` 的参数，用于将图层移到另一个合成。
 class MoveLayerArgs(CopyLayerArgs):
     target_comp_id: CompId = Field(description="与来源不同的目标合成 ID。")
 
@@ -61,6 +68,7 @@ class MoveLayerArgs(CopyLayerArgs):
         return self
 
 
+# `read_layer` 的参数，可读取单个图层或合成中的全部图层，支持查询缓存。
 class ReadLayerArgs(SwitchCompositionArgs):
     layer_id: CompId | None = Field(default=None, description="省略时按面板顺序返回合成的所有图层。")
     cached: bool = Field(default=False, description="为 true 时从 SQLite 读取工作间 AE 工程上次同步的数据。")
@@ -72,6 +80,7 @@ class ReadLayerArgs(SwitchCompositionArgs):
         return self
 
 
+# `update_layer` 的参数，用于修改图层变换、文本、音频和轨道遮罩等属性。
 class UpdateLayerArgs(LayerArgs):
     name: str | None = Field(default=None, pattern=r"\S")
     index: int | None = Field(default=None, ge=1, description="目标图层顺序，顶部为 1。")
@@ -103,6 +112,7 @@ class UpdateLayerArgs(LayerArgs):
         return self
 
 
+# 遮罩和路径编辑参数共用的曲线几何，描述顶点及控制柄。
 class BezierPath(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -123,6 +133,7 @@ class BezierPath(BaseModel):
         return self
 
 
+# `place_mask` 的参数，在指定图层上创建遮罩。
 class PlaceMaskArgs(LayerArgs):
     path: BezierPath
     name: str | None = Field(default=None, pattern=r"\S")
@@ -130,6 +141,7 @@ class PlaceMaskArgs(LayerArgs):
     inverted: bool = False
 
 
+# 嵌在 `EditPathArgs` 中，记录某一时间点的贝塞尔路径。
 class PathKeyframe(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -138,6 +150,7 @@ class PathKeyframe(BaseModel):
     interpolation: Literal["linear", "hold", "bezier"] | None = None
 
 
+# `edit_path` 的参数，用于定位并更新遮罩或形状路径。
 class EditPathArgs(LayerArgs):
     property_path: PropertyPath = Field(description="蒙版路径或贝塞尔形状路径的完整属性路径。")
     path: BezierPath | None = None
@@ -154,3 +167,135 @@ class EditPathArgs(LayerArgs):
         if any(b - a <= 1e-6 for a, b in zip(times, times[1:])):
             raise ValueError("关键帧必须按时间严格递增，并且不能重叠。")
         return self
+
+
+# FastAPI 响应模型
+
+# AE 工程详情中关键帧已记录的时间缓动手柄。
+class KeyframeEase(TypedDict):
+    speed: float
+    influence: float
+
+
+# AE 图层动画中的单个关键帧，包含已记录的值、插值和切线。
+class KeyframeSnapshot(TypedDict):
+    time_seconds: float
+    value: JsonValue
+    in_interpolation: str
+    out_interpolation: str
+    in_ease: NotRequired[list[KeyframeEase]]
+    out_ease: NotRequired[list[KeyframeEase]]
+    temporal_auto_bezier: NotRequired[bool]
+    temporal_continuous: NotRequired[bool]
+    in_spatial_tangent: NotRequired[list[float]]
+    out_spatial_tangent: NotRequired[list[float]]
+    spatial_auto_bezier: NotRequired[bool]
+    spatial_continuous: NotRequired[bool]
+    roving: NotRequired[bool]
+
+
+# 图层效果参数、形状路径和遮罩路径共用的属性路径及取值。
+class LayerProperty(TypedDict):
+    property_path: list[str | int]
+    value: JsonValue
+
+
+# AE 工程详情中某项图层变换属性的值、关键帧数量和表达式状态。
+class PropertySnapshot(TypedDict):
+    value: JsonValue
+    expression_enabled: bool
+    keyframe_count: int
+
+
+# AE 工程详情中带关键帧或表达式的单项图层属性。
+class LayerAnimation(TypedDict):
+    property_path: list[str | int]
+    name: str
+    match_name: str
+    value_type: str
+    can_keyframe: bool
+    can_set_value: bool
+    spatial: bool
+    expression_enabled: bool
+    keyframe_count: int
+    expression: NotRequired[str]
+    keyframes: NotRequired[list[KeyframeSnapshot]]
+
+
+# AE 工程详情中一个图层效果及其静态参数。
+class LayerEffect(TypedDict):
+    index: int
+    name: str
+    match_name: str
+    enabled: bool
+    parameters: list[LayerProperty]
+
+
+# AE 工程详情中单个遮罩的模式、反相状态和路径。
+class LayerMask(TypedDict):
+    index: int
+    name: str
+    mode: str
+    inverted: bool
+    path: LayerProperty
+
+
+# AE 图层引用的源合成或素材，可带已登记的素材 ID。
+class LayerSource(TypedDict):
+    kind: Literal["composition", "footage"]
+    name: str
+    comp_id: NotRequired[int]
+    item_id: NotRequired[int]
+    path: NotRequired[str | None]
+    missing: NotRequired[bool]
+    element_id: NotRequired[str | None]
+
+
+# AE 文字图层读取结果中的字体、字号和填充色。
+class LayerTextStyle(TypedDict):
+    font: str
+    font_size: float
+    fill_color: list[float] | None
+
+
+# AE 工程详情中合成的图层快照，供前端展示图层和属性。
+class Layer(TypedDict):
+    layer_id: int | None
+    index: int
+    name: str
+    kind: str
+    in_point_seconds: float
+    out_point_seconds: float
+    start_time_seconds: float
+    stretch_percent: float
+    enabled: NotRequired[bool]
+    locked: NotRequired[bool]
+    solo: NotRequired[bool]
+    shy: NotRequired[bool]
+    parent_layer_id: NotRequired[int | None]
+    parent_layer_index: NotRequired[int | None]
+    track_matte_layer_id: NotRequired[int | None]
+    track_matte_type: NotRequired[TrackMatteType | None]
+    has_video: NotRequired[bool]
+    has_audio: NotRequired[bool | None]
+    audio_enabled: NotRequired[bool | None]
+    three_d_layer: NotRequired[bool | None]
+    time_remap_enabled: NotRequired[bool | None]
+    width: NotRequired[int | None]
+    height: NotRequired[int | None]
+    blending_mode: NotRequired[str | None]
+    label: NotRequired[int]
+    comment: NotRequired[str]
+    source: NotRequired[LayerSource | None]
+    transform: NotRequired[dict[str, PropertySnapshot]]
+    effects: NotRequired[list[LayerEffect]]
+    animation: NotRequired[list[LayerAnimation]]
+    masks: NotRequired[list[LayerMask]]
+    shape_paths: NotRequired[list[LayerProperty]]
+    text: NotRequired[str | None]
+    text_style: NotRequired[LayerTextStyle | None]
+    comp_id: NotRequired[int]
+    element_id: NotRequired[str | None]
+    opacity_percent: NotRequired[float | None]
+    edited_at: NotRequired[str]
+    edit_version: NotRequired[int | None]

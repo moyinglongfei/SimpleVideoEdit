@@ -6,7 +6,7 @@ from core.operations import operation_queue
 from database.connection import DatabaseError
 from database.models import Workspace
 from exceptions import PremiereError, WorkspaceProjectNotFound
-from model.workspace import CreateWorkspace, WorkspaceProject
+from model.workspace import CreateWorkspace, HostTimelines, WorkspaceProject
 from service.workspace import create_workspace, get_current_workspace, get_host_state, list_workspaces, update_workspace_projects
 
 
@@ -19,7 +19,7 @@ def current_workspace() -> Workspace | None:
 
 
 @router.get("/api/workspace/host-timelines")
-async def host_timelines() -> dict:
+async def host_timelines() -> HostTimelines:
     return get_host_state()
 
 

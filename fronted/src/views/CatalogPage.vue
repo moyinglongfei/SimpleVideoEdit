@@ -1,29 +1,43 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useLifecycle } from '../composables/useLifecycle.js'
-import { useApi } from '../composables/useApi/index.js'
-import { date } from '../utils/catalogFormat.js'
+import { useLifecycle } from '../composables/useLifecycle'
+import { useApi } from '../composables/useApi/index'
+import { date } from '../utils/catalogFormat'
+
+import type { components, paths } from '../composables/useApi/generated'
+
+type Effect = components['schemas']['PremiereEffect'] | components['schemas']['AfterEffectsEffect']
+type Host = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout']['get']['parameters']['path']['project_type']
 
 const api = useApi()
 const { subscribe } = useLifecycle()
 const { t } = useI18n()
-const effects = ref(null)
+const effects = ref<Effect[] | null>(null)
 const effectsError = ref(false)
-const host = ref('pr')
+const host = ref<Host>('pr')
 const search = ref('')
+const catalogVersion = computed(() => {
+  const first = effects.value?.[0]
+  return first && ('ae_version' in first ? first.ae_version : first.premiere_version)
+})
 
 const effectGroups = computed(() => {
   const ae = host.value === 'ae'
-  const labels = { video_effect: t('ui.videoEffect'), video_transition: t('ui.videoTransition') }
-  const groups = new Map()
+  const labels: Record<string, string> = { video_effect: t('ui.videoEffect'), video_transition: t('ui.videoTransition') }
+  const groups = new Map<string, { category: string; label: string; items: { name: string; matchName?: string }[] }>()
   const query = search.value.trim().toLocaleLowerCase()
   for (const effect of effects.value ?? []) {
-    const name = ae ? effect.display_name : effect.name
+    const name = 'display_name' in effect ? effect.display_name : effect.name
+    const matchName = 'match_name' in effect ? effect.match_name : undefined
     const category = effect.category || t('ui.uncategorized')
-    if (query && ![name, effect.match_name, labels[category] ?? category].some((value) => value?.toLocaleLowerCase().includes(query))) continue
-    if (!groups.has(category)) groups.set(category, { category, label: ae ? category : (labels[category] ?? category), items: [] })
-    groups.get(category).items.push({ name, matchName: effect.match_name })
+    if (query && ![name, matchName, labels[category] ?? category].some((value) => value?.toLocaleLowerCase().includes(query))) continue
+    let group = groups.get(category)
+    if (!group) {
+      group = { category, label: ae ? category : (labels[category] ?? category), items: [] }
+      groups.set(category, group)
+    }
+    group.items.push({ name, matchName })
   }
   return [...groups.values()]
 })
@@ -70,7 +84,7 @@ watch(host, (active, _, onCleanup) => {
     <p v-else-if="effects === null" role="status">{{ $t('ui.effectLoading') }}</p>
     <p v-else-if="!effects.length">{{ $t('ui.noEffects') }}</p>
     <template v-if="effects?.length">
-      <p class="effect-meta">{{ $t('catalog.metadata', { version: host === 'ae' ? effects[0].ae_version : effects[0].premiere_version, count: effects.length, date: date(effects[0].synced_at) }) }}</p>
+      <p class="effect-meta">{{ $t('catalog.metadata', { version: catalogVersion, count: effects.length, date: date(effects[0].synced_at) }) }}</p>
       <label class="search">{{ $t('ui.searchEffects') }} <input v-model="search" type="search" :placeholder="$t('ui.effectSearchPlaceholder')"></label>
       <p v-if="!effectGroups.length" role="status">{{ $t('ui.noMatches') }}</p>
       <div class="effect-groups">

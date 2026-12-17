@@ -1,14 +1,19 @@
 from fastapi import FastAPI
+from model.api import ApiError, HealthStatus
 
 from .lifecycle import lifespan
 from .routes import downloads, projects, tools, workspaces
 
 
-app = FastAPI(title="SimpleVideoEdit", lifespan=lifespan)
+app = FastAPI(
+    title="SimpleVideoEdit",
+    lifespan=lifespan,
+    responses={"default": {"model": ApiError, "description": "接口主动返回的 HTTP 错误"}},
+)
 
 
 @app.get("/api/health")
-async def health() -> dict[str, str]:
+async def health() -> HealthStatus:
     return {"status": "ok"}
 
 

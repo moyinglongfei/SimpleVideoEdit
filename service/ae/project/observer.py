@@ -1,8 +1,9 @@
 from time import monotonic
 
-from core.observer import HostObserver, HostTimeline
+from core.observer import HostObserver
 from exceptions import AfterEffectsError
 from model.ae_project import AeReadProjectArgs
+from model.workspace import HostTimeline
 
 from ..adapters.jsxAep.process import after_effects_pid
 from .crud import _call, ae_read_project

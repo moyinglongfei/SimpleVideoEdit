@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from core.operations import operation_queue
 from database.connection import DatabaseError
 from exceptions import PremiereError
+from model.download import DownloadCookieAccepted, DownloadLogin, DownloadLoginCancelled, YoutubeLogin, YoutubeSession
 from service.element.download import retry_with_cookies
 from service.element.download.auth import MAX_COOKIE_BYTES, accept_cookie_file, cancel_cookie_request, list_cookie_requests
 from service.element.download.cookie import youtube
@@ -31,13 +32,15 @@ def _require_local_download_ui(request: Request) -> None:
 
 
 @router.get("/api/download-login")
-def download_login_requests(request: Request) -> list[dict]:
+def download_login_requests(request: Request) -> list[DownloadLogin]:
     _require_local_download_ui(request)
     return list_cookie_requests()
 
 
-@router.post("/api/download-login/{request_id}", status_code=202)
-async def submit_download_cookies(request_id: UUID, request: Request) -> dict:
+@router.post("/api/download-login/{request_id}", status_code=202, openapi_extra={
+    "requestBody": {"required": True, "content": {"text/plain": {"schema": {"type": "string"}}}},
+})
+async def submit_download_cookies(request_id: UUID, request: Request) -> DownloadCookieAccepted:
     _require_local_download_ui(request)
     if request.headers.get("content-type", "").partition(";")[0].strip().casefold() != "text/plain":
         raise HTTPException(415, "请提交文本格式的 cookies.txt。")
@@ -58,7 +61,7 @@ async def submit_download_cookies(request_id: UUID, request: Request) -> dict:
 
 
 @router.delete("/api/download-login/{request_id}")
-def decline_download_cookies(request_id: UUID, request: Request) -> dict:
+def decline_download_cookies(request_id: UUID, request: Request) -> DownloadLoginCancelled:
     _require_local_download_ui(request)
     try:
         return cancel_cookie_request(request_id)
@@ -67,7 +70,7 @@ def decline_download_cookies(request_id: UUID, request: Request) -> dict:
 
 
 @router.get("/api/youtube-login")
-async def youtube_login_status(request: Request) -> dict:
+async def youtube_login_status(request: Request) -> YoutubeLogin:
     _require_local_download_ui(request)
     try:
         return await youtube.login_status()
@@ -76,7 +79,7 @@ async def youtube_login_status(request: Request) -> dict:
 
 
 @router.post("/api/youtube-login", status_code=202)
-async def start_youtube_login(request: Request, request_id: UUID | None = None) -> dict:
+async def start_youtube_login(request: Request, request_id: UUID | None = None) -> YoutubeSession:
     _require_local_download_ui(request)
     try:
         return youtube.start_login(request_id)
@@ -86,7 +89,7 @@ async def start_youtube_login(request: Request, request_id: UUID | None = None) 
 
 @router.post("/api/youtube-login/{session_id}/confirm", status_code=202)
 @router.delete("/api/youtube-login/{session_id}", status_code=202)
-async def decide_youtube_login(session_id: UUID, request: Request) -> dict:
+async def decide_youtube_login(session_id: UUID, request: Request) -> YoutubeSession:
     _require_local_download_ui(request)
     try:
         return youtube.decide_login(session_id, confirmed=request.method == "POST")
@@ -95,7 +98,7 @@ async def decide_youtube_login(session_id: UUID, request: Request) -> dict:
 
 
 @router.delete("/api/youtube-login")
-async def forget_youtube_login(request: Request) -> dict:
+async def forget_youtube_login(request: Request) -> YoutubeLogin:
     _require_local_download_ui(request)
     try:
         return youtube.forget_credential()

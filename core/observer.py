@@ -3,20 +3,13 @@ import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from contextvars import Context
-from dataclasses import dataclass
 
 from database.connection import DatabaseError
 from exceptions import AfterEffectsError, PremiereError
+from model.workspace import HostConnection, HostTimeline
 
 from .operations import Lane, operation_queue
 from .resource_events import notify_resources
-
-
-@dataclass(frozen=True)
-class HostTimeline:
-    id: str | int
-    name: str
-    project_path: str | None
 
 
 class HostObserver:
@@ -67,7 +60,7 @@ class HostObserver:
             self.timeline, self.bridge_ready = timeline, bridge_ready
             notify_resources("host-timelines")
 
-    def status(self) -> dict[str, bool | None]:
+    def status(self) -> HostConnection:
         return {"running": self.pid is not None, "bridge_ready": self.bridge_ready}
 
     def set_pid(self, pid: int | None) -> None:

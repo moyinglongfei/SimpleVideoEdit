@@ -1,30 +1,39 @@
-<script setup>
+<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Konva from 'konva'
-import { polygonCenter } from '../utils/layoutGeometry.js'
+import { polygonCenter } from '../utils/layoutGeometry'
+import type { Vertex } from '../utils/layoutGeometry'
+import type { components } from '../composables/useApi/generated'
 
-const props = defineProps({
-  width: { type: Number, required: true },
-  height: { type: Number, required: true },
-  regions: { type: Array, required: true },
-  draft: { type: Array, default: null },
-  selected: { type: Number, default: null },
-  disabled: { type: Boolean, default: false },
-  label: { type: String, required: true },
-})
-const emit = defineEmits(['select', 'add-point', 'change-region'])
-const frame = ref(null)
-const container = ref(null)
+const props = withDefaults(defineProps<{
+  width: number
+  height: number
+  regions: (components['schemas']['LayoutRegion'] & { center: ReturnType<typeof polygonCenter> })[]
+  draft?: Vertex[] | null
+  selected?: number | null
+  disabled?: boolean
+  label: string
+}>(), { draft: null, selected: null, disabled: false })
+const emit = defineEmits<{
+  select: [index: number | null]
+  'add-point': [point: Vertex]
+  'change-region': [index: number, vertices: Vertex[]]
+}>()
+const frame = ref<HTMLDivElement | null>(null)
+const container = ref<HTMLDivElement | null>(null)
 const colors = ['#60a5fa', '#fbbf24', '#34d399', '#f472b6', '#a78bfa']
 const viewportInset = 28
 const viewportMaxHeight = 600
-let stage, layer, resizeObserver
+let stage: Konva.Stage | undefined
+let layer: Konva.Layer | undefined
+let resizeObserver: ResizeObserver | undefined
 let availableWidth = 0
 
-const round = (value) => Number(value.toFixed(2))
+const round = (value: number) => Number(value.toFixed(2))
 
 function render() {
-  if (!stage || !availableWidth) return
+  const drawingLayer = layer
+  if (!stage || !drawingLayer || !availableWidth) return
   let left = 0, top = 0, right = props.width, bottom = props.height
   for (const vertices of [...props.regions.map((region) => region.vertices), props.draft ?? []]) {
     for (const [x, y] of vertices) {
@@ -44,9 +53,9 @@ function render() {
     width: Math.min(availableWidth, Math.ceil(right * scale - left * scale + 2 * inset)),
     height: Math.min(viewportMaxHeight, Math.ceil(bottom * scale - top * scale + 2 * inset)),
   })
-  layer.setAttrs({ x: inset - left * scale, y: inset - top * scale, scaleX: scale, scaleY: scale })
-  layer.destroyChildren()
-  layer.add(new Konva.Rect({
+  drawingLayer.setAttrs({ x: inset - left * scale, y: inset - top * scale, scaleX: scale, scaleY: scale })
+  drawingLayer.destroyChildren()
+  drawingLayer.add(new Konva.Rect({
     width: props.width, height: props.height, fill: '#6388b530', stroke: '#92aac8',
     strokeWidth: 1 / scale, listening: false,
   }))
@@ -75,11 +84,11 @@ function render() {
       const { x, y } = polygon.position()
       emit('change-region', index, vertices.map(([vx, vy]) => [round(vx + x), round(vy + y)]))
     })
-    layer.add(polygon)
-    layer.add(marker)
+    drawingLayer.add(polygon)
+    drawingLayer.add(marker)
 
     const [x, y] = vertices[0]
-    layer.add(new Konva.Text({ x: x + 6 / scale, y: y + 6 / scale, text: region.name, fontSize: 12 / scale,
+    drawingLayer.add(new Konva.Text({ x: x + 6 / scale, y: y + 6 / scale, text: region.name, fontSize: 12 / scale,
       fill: '#f8fafc', listening: false, shadowColor: '#111827', shadowBlur: 3 }))
 
     if (selected && interactive) {
@@ -87,7 +96,7 @@ function render() {
         const handle = new Konva.Circle({ x, y, radius: 5 / scale, fill: '#fff', stroke: color,
           strokeWidth: 2 / scale, draggable: true })
         function moveVertex() {
-          const next = vertices.map((point, i) => i === vertexIndex
+          const next = vertices.map<Vertex>((point, i) => i === vertexIndex
             ? [round(handle.x()), round(handle.y())] : point)
           handle.position({ x: next[vertexIndex][0], y: next[vertexIndex][1] })
           polygon.points(next.flat())
@@ -97,21 +106,22 @@ function render() {
         handle.on('click tap', (event) => { event.cancelBubble = true })
         handle.on('dragmove', moveVertex)
         handle.on('dragend', () => emit('change-region', index, moveVertex()))
-        layer.add(handle)
+        drawingLayer.add(handle)
       })
     }
   })
 
   if (props.draft?.length) {
-    layer.add(new Konva.Line({ points: props.draft.flat(), stroke: '#f8fafc', strokeWidth: 2 / scale, listening: false }))
+    drawingLayer.add(new Konva.Line({ points: props.draft.flat(), stroke: '#f8fafc', strokeWidth: 2 / scale, listening: false }))
     for (const [x, y] of props.draft) {
-      layer.add(new Konva.Circle({ x, y, radius: 4 / scale, fill: '#f8fafc', listening: false }))
+      drawingLayer.add(new Konva.Circle({ x, y, radius: 4 / scale, fill: '#f8fafc', listening: false }))
     }
   }
-  layer.batchDraw()
+  drawingLayer.batchDraw()
 }
 
 onMounted(() => {
+  if (!container.value || !frame.value) return
   stage = new Konva.Stage({ container: container.value })
   layer = new Konva.Layer()
   stage.add(layer)
@@ -121,7 +131,7 @@ onMounted(() => {
       emit('select', null)
       return
     }
-    const point = layer.getRelativePointerPosition()
+    const point = layer?.getRelativePointerPosition()
     if (point) emit('add-point', [round(point.x), round(point.y)])
   })
   resizeObserver = new ResizeObserver(([entry]) => {

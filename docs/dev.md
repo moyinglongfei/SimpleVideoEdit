@@ -267,3 +267,7 @@ bun run dev
 打开终端显示的前端地址（默认 [localhost:5173](http://localhost:5173)）。Vite 将 `/api` 请求转发到本地 FastAPI，页面会显示连接状态。
 
 在 `fronted/` 运行 `bun run build` 可生成 `dist/`。部署构建产物时，将站点的 `/api` 请求转发到 FastAPI。
+
+修改 HTTP API 的请求或响应模型后，在 `fronted/` 运行 `bun run generate:api`，并一并提交更新后的 `src/composables/useApi/generated.d.ts`。生成命令使用项目根目录的 `.venv` 导出完整的 FastAPI OpenAPI，不需要启动后端或 Adobe 软件。前端构建直接使用仓库里的生成文件。
+
+工程详情在 OpenAPI 中声明结构，接口原样发送已记录的快照字段。通用工具调用返回的 JSON 对象由工具名称决定。资源变更接口使用 `text/event-stream`，其中 `resources` 事件的 `data` 是 JSON 字符串数组。

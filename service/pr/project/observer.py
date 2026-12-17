@@ -1,6 +1,7 @@
 from time import monotonic
 
-from core.observer import HostObserver, HostTimeline
+from core.observer import HostObserver
+from model.workspace import HostTimeline
 
 from ..adapters.index import backend_scope
 from ..adapters.pymiere.process import premiere_pid
