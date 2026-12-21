@@ -60,10 +60,10 @@ uv venv --python 3.12 --seed .venv
 在项目根目录的 PowerShell 中执行：
 
 ```powershell
-codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\python.exe" -m clients.mcp_server --base-url http://127.0.0.1:8000
+codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\python.exe" -m client.MCP.main --base-url http://127.0.0.1:8000
 ```
 
-如果希望 MCP 启动时自动尝试打开 Premiere Pro，可在命令末尾添加 `--start-premiere`。其他支持 stdio 的 MCP 客户端可以使用相同的 Python 启动命令与参数，并将工作目录或 `PYTHONPATH` 指向项目根目录。
+在命令末尾加 `--start-premiere` 可自动启动 Premiere Pro，加 `--start-ae` 可自动启动 After Effects。两个参数可以一起用。其他支持 stdio 的 MCP 客户端可以使用相同的 Python 启动命令与参数，并将工作目录或 `PYTHONPATH` 指向项目根目录。
 
 注册完成后开启新的 Agent 会话，确认 `simple-video-edit` 的工具可用，并调用 `pr_read_project` 或 `ae_read_project` 检查所需的工程连接状态。
 

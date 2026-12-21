@@ -36,21 +36,6 @@ const easeLabel = (handles?: Schemas['KeyframeEase'][]) => handles?.map(({ speed
 </script>
 
 <template>
-  <section class="panel" aria-labelledby="ae-project-info">
-    <h2 id="ae-project-info">{{ $t('ui.aeProjectInfo') }}</h2>
-    <dl>
-      <div><dt>{{ $t('ui.projectPath') }}</dt><dd class="wrap">{{ project.project_path }}</dd></div>
-      <div><dt>{{ $t('ui.projectId') }}</dt><dd><code>{{ project.project_id }}</code></dd></div>
-      <div><dt>{{ $t('ui.editVersion') }}</dt><dd>{{ project.edit_version ?? '—' }}</dd></div>
-      <div><dt>{{ $t('ui.aeRevision') }}</dt><dd>{{ project.revision ?? '—' }}</dd></div>
-      <div><dt>{{ $t('ui.activeComposition') }}</dt><dd>{{ compName(project.active_comp_id) }}</dd></div>
-      <div><dt>{{ $t('ui.colorDepth') }}</dt><dd>{{ number(project.bits_per_channel, $t('ui.bitsPerChannel')) }}</dd></div>
-      <div><dt>{{ $t('ui.lastEdited') }}</dt><dd>{{ date(project.edited_at) }}</dd></div>
-      <div><dt>{{ $t('ui.lastSaved') }}</dt><dd>{{ date(project.saved_at) }}</dd></div>
-    </dl>
-    <p v-if="project.dirty">{{ $t('ui.snapshotDirty') }}</p>
-  </section>
-
   <section aria-labelledby="ae-compositions">
     <h2 id="ae-compositions">{{ $t('ae.compositions', { count: compositions.length }) }}</h2>
     <p v-if="!compositions.length">{{ $t('ui.noCompositions') }}</p>

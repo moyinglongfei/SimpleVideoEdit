@@ -45,7 +45,12 @@ return projectOperation(function () {
             var plan = plans[i];
             var index = keyAt(property, plan.frame.time_seconds);
             if (!index) index = property.addKey(plan.frame.time_seconds);
-            if (plan.hasValue) property.setValueAtKey(index, plan.value);
+            if (plan.hasValue) {
+                property.setValueAtKey(index, plan.value);
+                if (valueType(property) === "TEXT_DOCUMENT" && plan.frame.value && typeof plan.frame.value === "object") {
+                    confirmTextJustification(property, plan.frame.value.justification, index);
+                }
+            }
             plan.input = plan.output = plan.frame.interpolation || null;
             plan.inEase = plan.frame.in_ease;
             plan.outEase = plan.frame.out_ease;

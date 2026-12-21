@@ -3,6 +3,8 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from pydantic import AfterValidator, AliasChoices, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from .ae_project import CompId, SwitchCompositionArgs
+from .layout import LayoutIdReference, LayoutReference
+from .script import ScriptPlacementArgs
 
 # 共用值类型及输入模型
 
@@ -41,7 +43,7 @@ class LayerArgs(SwitchCompositionArgs):
 
 
 # 放置元素或预合成的基础参数，描述目标合成、时间和图层变换。
-class PlaceLayerArgs(SwitchCompositionArgs):
+class PlaceLayerArgs(SwitchCompositionArgs, ScriptPlacementArgs):
     layer_name: str | None = Field(default=None, pattern=r"\S")
     placement_seconds: NonnegativeSeconds = Field(
         default=0, validation_alias=AliasChoices("placement_seconds", "start_seconds"),
@@ -49,6 +51,15 @@ class PlaceLayerArgs(SwitchCompositionArgs):
     )
     duration_seconds: PositiveSeconds | None = Field(default=None, description="省略时使用合成和源素材范围内的剩余时长。")
     transform: LayerTransformArgs | None = None
+    layout: LayoutReference | LayoutIdReference | None = Field(
+        default=None, description="使用布局区域中心作为图层位置，替代 transform.position。有顶层 script_item_id 时只需 layout_id。",
+    )
+
+    @model_validator(mode="after")
+    def check_layout(self) -> "PlaceLayerArgs":
+        if self.layout is not None and self.transform is not None and self.transform.position is not None:
+            raise ValueError("使用 layout 时请省略 transform.position。")
+        return self
 
 
 # `copy_layer` 的参数，可在原合成内复制，也可指定目标合成。
@@ -256,6 +267,14 @@ class LayerTextStyle(TypedDict):
     font: str
     font_size: float
     fill_color: list[float] | None
+    tracking: NotRequired[float | None]
+    leading: NotRequired[float | None]
+    baseline_shift: NotRequired[float | None]
+    justification: NotRequired[Literal["left", "center", "right"] | None]
+    apply_stroke: NotRequired[bool | None]
+    stroke_color: NotRequired[list[float] | None]
+    stroke_width: NotRequired[float | None]
+    stroke_over_fill: NotRequired[bool | None]
 
 
 # AE 工程详情中合成的图层快照，供前端展示图层和属性。

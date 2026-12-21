@@ -28,11 +28,15 @@ def sync_layers(
     element_ids_by_path: dict[str, str], now: str, edit_version: int,
 ) -> None:
     """同步实际图层，仅为发生变化的行更新编辑版本和时间。"""
+    compositions = [comp for comp in snapshot["compositions"] if "layers" in comp]
+    if not compositions:
+        return
+    comp_ids = json.dumps([comp["comp_id"] for comp in compositions])
     previous = {(row["comp_id"], row["layer_id"]): row for row in connection.execute(
-        "SELECT * FROM layer WHERE project_id=?", (project_id,),
+        "SELECT * FROM layer WHERE project_id=? AND comp_id IN (SELECT value FROM json_each(?))", (project_id, comp_ids),
     )}
     writes = []
-    for comp in snapshot["compositions"]:
+    for comp in compositions:
         for layer in comp.get("layers", []):
             layer_id = layer["layer_id"]
             if layer_id is None:
@@ -56,14 +60,14 @@ def sync_layers(
     connection.executemany(_WRITE_LAYER, writes)
     connection.executemany("DELETE FROM layer WHERE project_id=? AND comp_id=? AND layer_id=?",
                            ((project_id, *key) for key in previous))
-    _sync_relationships(connection, project_id, snapshot)
+    _sync_relationships(connection, project_id, compositions, comp_ids)
 
 
-def _sync_relationships(connection: sqlite3.Connection, project_id: str, snapshot: dict) -> None:
+def _sync_relationships(connection: sqlite3.Connection, project_id: str, compositions: list[dict], comp_ids: str) -> None:
     previous = {(row["comp_id"], row["layer_id"], row["relation_type"]): (row["target_layer_id"], row["matte_type"])
-                for row in connection.execute("SELECT * FROM layer_relationship WHERE project_id=?", (project_id,))}
+                for row in connection.execute("SELECT * FROM layer_relationship WHERE project_id=? AND comp_id IN (SELECT value FROM json_each(?))", (project_id, comp_ids))}
     current = {}
-    for comp in snapshot["compositions"]:
+    for comp in compositions:
         layers = {layer["layer_id"]: layer for layer in comp.get("layers", []) if layer["layer_id"] is not None}
         for layer_id, layer in layers.items():
             parent = layer.get("parent_layer_id")

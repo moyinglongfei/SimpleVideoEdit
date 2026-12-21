@@ -43,11 +43,8 @@ return projectOperation(function () {
         } else if (element.kind === "text") {
             layer = comp.layers.addText(element.text);
             var text = layer.property("ADBE Text Properties").property("ADBE Text Document"), document = text.value;
-            if (element.font) document.font = element.font;
-            document.fontSize = element.font_size;
-            document.applyFill = true;
-            document.fillColor = element.fill_color;
-            text.setValue(document);
+            text.setValue(setTextFields(document, element));
+            confirmTextJustification(text, element.justification);
         } else if (element.kind === "shape") {
             layer = comp.layers.addShape();
             var vectors = layer.property("ADBE Root Vectors Group").addProperty("ADBE Vector Group").property("ADBE Vectors Group");
@@ -64,7 +61,25 @@ return projectOperation(function () {
                 shape.property(rectangle ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size").setValue([element.width, element.height]);
                 if (rectangle) shape.property("ADBE Vector Rect Roundness").setValue(element.roundness);
             }
-            vectors.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue(element.fill_color.concat([1]));
+            if (element.fill_color != null) {
+                vectors.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue(element.fill_color.concat([1]));
+            }
+            if (element.stroke_color != null || element.stroke_width != null) {
+                var stroke = vectors.addProperty("ADBE Vector Graphic - Stroke");
+                if (element.stroke_color != null) stroke.property("ADBE Vector Stroke Color").setValue(element.stroke_color.concat([1]));
+                if (element.stroke_width != null) stroke.property("ADBE Vector Stroke Width").setValue(element.stroke_width);
+                stroke.property("ADBE Vector Stroke Opacity").setValue(element.stroke_opacity_percent);
+            }
+            if (element.repeater != null) {
+                var settings = element.repeater, repeater = vectors.addProperty("ADBE Vector Filter - Repeater");
+                repeater.property("ADBE Vector Repeater Copies").setValue(settings.copies);
+                repeater.property("ADBE Vector Repeater Offset").setValue(settings.offset);
+                var transform = repeater.property("ADBE Vector Repeater Transform");
+                var fields = ["anchor_point", "position", "scale_percent", "rotation_degrees", "start_opacity_percent", "end_opacity_percent"];
+                for (var r = 0; r < fields.length; r++) {
+                    if (settings[fields[r]] != null) transform.property(r + 1).setValue(settings[fields[r]]);
+                }
+            }
         } else if (element.kind === "null") {
             layer = comp.layers.addNull();
         } else if (element.kind === "camera") {

@@ -16,6 +16,7 @@ from .scripts import read_scripts, script_element_ids
 
 def _project_details(connection: sqlite3.Connection, row: sqlite3.Row) -> dict:
     snapshot = json.loads(row["snapshot_json"])
+    snapshot.pop("_scanned_comp_ids", None)
     folders = [dict(folder) for folder in connection.execute("""
         SELECT folder_id, parent_folder_id, name FROM folder WHERE project_id=? ORDER BY folder_id
     """, (row["project_id"],))]
@@ -90,15 +91,17 @@ def _sync_element_links(
     return element_ids
 
 
-def _version_content(snapshot: dict) -> dict:
+def _version_content(snapshot: dict, detailed_ids: set[int] | None = None) -> dict:
     return {
         "bits_per_channel": snapshot.get("bits_per_channel"),
         "media_folder_ids": snapshot.get("media_folder_ids", {}),
         "folders": {str(folder["folder_id"]): folder for folder in snapshot.get("folders", [])},
         "compositions": {
             str(comp["comp_id"]): {
-                **comp, "layers": {str(layer["layer_id"] if layer["layer_id"] is not None else layer["index"]): layer
-                                   for layer in comp.get("layers", [])},
+                **{key: value for key, value in comp.items() if key != "layers"},
+                **({"layers": {str(layer["layer_id"] if layer["layer_id"] is not None else layer["index"]): layer
+                               for layer in comp.get("layers", [])}}
+                   if detailed_ids is None or comp["comp_id"] in detailed_ids else {}),
             }
             for comp in snapshot.get("compositions", [])
         },
@@ -110,13 +113,25 @@ def save_project(path: Path, snapshot: dict, *, action: str | None = None) -> di
     path_key = normcase(str(path))
     created_at, saved_at = _file_times(path)
     now = utc_timestamp()
-    raw = json.dumps(snapshot, ensure_ascii=True, sort_keys=True)
     with write_connection() as connection:
         prior = connection.execute("SELECT edit_version, snapshot_json, saved_at FROM ae_project WHERE path_key=?",
                                    (path_key,)).fetchone()
-        current = _version_content(snapshot)
+        fresh = snapshot
+        previous = json.loads(prior["snapshot_json"]) if prior else {}
+        old_comps = {comp["comp_id"]: comp for comp in previous.get("compositions", [])}
+        incoming_ids = {comp["comp_id"] for comp in fresh["compositions"]}
+        detailed_ids = {comp["comp_id"] for comp in fresh["compositions"] if "layers" in comp}
+        scanned_ids = set(previous.get("_scanned_comp_ids", [])) if previous.get("revision") == fresh.get("revision") else set()
+        snapshot = {**fresh, "compositions": [
+            comp if "layers" in comp else {**comp, "layers": old_comps.get(comp["comp_id"], {}).get("layers", [])}
+            for comp in fresh["compositions"]
+        ]}
+        snapshot["_scanned_comp_ids"] = sorted((scanned_ids | detailed_ids) & incoming_ids)
+        raw = json.dumps(snapshot, ensure_ascii=True, sort_keys=True)
+        compared_ids = detailed_ids | (old_comps.keys() - incoming_ids) | (incoming_ids - old_comps.keys())
+        current = _version_content(snapshot, compared_ids)
         base_version = prior["edit_version"] if prior else 0
-        before = _version_content(json.loads(prior["snapshot_json"])) if prior else ({} if action else current)
+        before = _version_content(previous, compared_ids) if prior else ({} if action else current)
         changes = _diff(before, current)
         version = base_version + int(bool(changes) or action is not None)
         row = connection.execute("""
@@ -141,7 +156,7 @@ def save_project(path: Path, snapshot: dict, *, action: str | None = None) -> di
             if legacy_element is None:
                 return _project_details(connection, row)
             element_ids = _sync_element_links(connection, project_id, snapshot["media_folder_ids"])
-            sync_layers(connection, project_id, snapshot, element_ids, now, version)
+            sync_layers(connection, project_id, fresh, element_ids, now, version)
             return _project_details(connection, row)
         if version != base_version:
             connection.execute("INSERT INTO ae_project_revisions VALUES (?, ?, ?, ?, ?, ?, ?)", (
@@ -175,7 +190,7 @@ def save_project(path: Path, snapshot: dict, *, action: str | None = None) -> di
             VALUES (:project_id, :folder_id, :parent_folder_id, :name)
         """, ({**folder, "project_id": project_id} for folder in snapshot["folders"]))
         element_ids = _sync_element_links(connection, project_id, snapshot["media_folder_ids"])
-        sync_layers(connection, project_id, snapshot, element_ids, now, version)
+        sync_layers(connection, project_id, fresh, element_ids, now, version)
         return _project_details(connection, row)
 
 
@@ -184,6 +199,19 @@ def get_project(project_id: str) -> dict | None:
     with read_connection() as connection:
         row = connection.execute("SELECT * FROM ae_project WHERE project_id=?", (project_id,)).fetchone()
         return _project_details(connection, row) if row else None
+
+
+def get_revision_snapshot(project_id: str, revision: int, active_comp_id: int | None, comp_ids: list[int] | None) -> dict | None:
+    with read_connection() as connection:
+        row = connection.execute("SELECT * FROM ae_project WHERE project_id=?", (project_id,)).fetchone()
+        if row is None:
+            return None
+        snapshot = json.loads(row["snapshot_json"])
+        required = comp_ids if comp_ids is not None else ([active_comp_id] if active_comp_id is not None else [])
+        if (snapshot.get("revision") != revision or snapshot.get("active_comp_id") != active_comp_id
+                or not set(required).issubset(snapshot.get("_scanned_comp_ids", []))):
+            return None
+        return _project_details(connection, row)
 
 
 def get_project_path(project_id: str) -> str | None:

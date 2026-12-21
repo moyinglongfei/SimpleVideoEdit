@@ -11,7 +11,7 @@ return projectOperation(function () {
         var effects = [];
         if (effect) effects.push(effectState(effect));
         else for (var i = 1; i <= group.numProperties; i++) effects.push(effectState(group.property(i)));
-        return {comp_id: comp.id, layer_id: layer.id, effect_instances: effects, snapshot: projectState(project)};
+        return {comp_id: comp.id, layer_id: layer.id, effect_instances: effects, snapshot: projectState(project, [comp.id])};
     }
     requireLayerEditing(project);
     if (layer.locked) failProject("ae_layer_locked");

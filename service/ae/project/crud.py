@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from service.workspace import require_workspace_project_id, restore_workspace
+from service.workspace import require_workspace_project_id
 from database.connection import DatabaseError
 from database.repositories import ae_projects
 from exceptions import AfterEffectsError
@@ -22,6 +22,7 @@ _COMMON_JSX = read_time_jsx() + "\n" + "\n".join(
     read_script(name) for name in ("property_access.jsx", "layer_snapshot.jsx", "project_common.jsx")
 )
 native_revision_guard: ContextVar[int | None] = ContextVar("ae_native_revision_guard", default=None)
+deferred_edit: ContextVar[bool] = ContextVar("ae_deferred_edit", default=False)
 
 
 def _error(code: str) -> AfterEffectsError:
@@ -75,6 +76,8 @@ def _call(operation: str, arguments: dict[str, Any], *, timeout: float = 10, sha
     script = "\n".join((_COMMON_JSX, shared_script, read_script(f"{operation}.jsx")))
     if (revision := native_revision_guard.get()) is not None:
         arguments = {**arguments, "expected_native_revision": revision}
+    if deferred_edit.get():
+        arguments = {**arguments, "defer_save": True}
     result = evaluate(script, arguments, timeout=timeout)
     if not isinstance(result, dict):
         raise AfterEffectsError("ae_result_invalid", 502, "After Effects 返回了无法识别的工程结果。")
@@ -191,7 +194,7 @@ def ae_create_project(args: AeCreateProjectArgs) -> dict[str, Any]:
         raise
 
 
-def ae_read_project(args: AeReadProjectArgs) -> dict[str, Any]:
+def ae_read_project(args: AeReadProjectArgs, *, comp_ids: list[int] | None = None) -> dict[str, Any]:
     """读取合成、图层和素材目录，或按 ID 查询最近登记的工程快照。"""
     if args.project_id is not None:
         try:
@@ -203,9 +206,13 @@ def ae_read_project(args: AeReadProjectArgs) -> dict[str, Any]:
         record_project_path(Path(result["project_path"]))
         return result
     path = _target_path(args)
-    result = _call("read_project", {"project_path": str(path) if path else None}, timeout=30)
+    result = _call("read_project", {"project_path": str(path) if path else None, "comp_ids": comp_ids}, timeout=30)
     actual = _confirm_project(result, path)
-    return _save_snapshot(result, actual) if actual is not None else result
+    if actual is not None:
+        return _save_snapshot(result, actual)
+    for comp in result["compositions"]:
+        comp.setdefault("layers", [])
+    return result
 
 
 def ae_open_project(args: ProjectFileArgs) -> dict[str, Any]:
@@ -219,23 +226,34 @@ def ae_open_project(args: ProjectFileArgs) -> dict[str, Any]:
     return {**_save_switched_project(result, path), "opened": True}
 
 
-def ae_activate_project(args: AeReadProjectArgs) -> dict[str, Any]:
+def ae_activate_project(args: AeReadProjectArgs, *, reuse_revision: bool = False, comp_ids: list[int] | None = None) -> dict[str, Any]:
     """读取选定工程的实时快照，必要时先切换到该工程。"""
     path = _target_path(args)
     if path is None:
         return ae_read_project(args)
+    comp_ids = list(dict.fromkeys(comp_id for comp_id in (*(comp_ids or []), getattr(args, "comp_id", None),
+                                                           getattr(args, "target_comp_id", None))
+                                  if comp_id is not None)) or None
+    if reuse_revision and args.project_id is not None:
+        state = _call("watch_state", {}, timeout=8)
+        live_path, revision = state.get("project_path"), state.get("revision")
+        if isinstance(live_path, str) and normcase(str(Path(live_path).resolve())) == normcase(str(path)) and type(revision) is int:
+            cached = ae_projects.get_revision_snapshot(args.project_id, revision, state.get("active_comp_id"), comp_ids)
+            if cached is not None:
+                return cached
     try:
-        return ae_read_project(AeReadProjectArgs(project_path=str(path)))
+        return ae_read_project(AeReadProjectArgs(project_path=str(path)), comp_ids=comp_ids)
     except AfterEffectsError as error:
         if error.code not in {"ae_project_mismatch", "ae_no_project"}:
             raise
-    return ae_open_project(ProjectFileArgs(project_path=str(path)))
+    opened = ae_open_project(ProjectFileArgs(project_path=str(path)))
+    return ae_read_project(AeReadProjectArgs(project_path=str(path)), comp_ids=comp_ids) if comp_ids else opened
 
 
 def ensure_project_open(args: AeReadProjectArgs) -> None:
     path = _target_path(args)
     assert path is not None
-    state = _call("watch_state", {}, timeout=2)
+    state = _call("watch_state", {}, timeout=8)
     active = state.get("project_path")
     if not isinstance(active, str) or normcase(active) != normcase(str(path)):
         ae_open_project(ProjectFileArgs(project_path=str(path)))
@@ -320,8 +338,6 @@ def delete_project(args: ProjectFileArgs) -> dict[str, Any]:
             raise AfterEffectsError("ae_project_catalog_unavailable", 503, "工程已移到可恢复位置，目录记录尚未删除。",
                                     details={"project_path": str(path), "deleted_path": str(deleted)}) from error
         raise _error("ae_project_catalog_unavailable") from error
-    if project_id is not None:
-        restore_workspace()
     return {"deleted": True, "project_id": project_id, "project_path": str(path), "deleted_path": str(deleted)}
 
 

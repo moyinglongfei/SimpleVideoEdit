@@ -85,15 +85,55 @@ def _installed_faces() -> Iterator[_FontFace]:
                     continue
 
 
-def _choose_font(text: str, font_family: str | None) -> _FontFace:
-    codepoints = {ord(char) for char in text if not char.isspace() and category(char) not in {"Cc", "Cf"}}
+def installed_font_names() -> list[str]:
+    return sorted({face.postscript for face in _installed_faces()}, key=str.casefold)
+
+
+def _available_faces(allowed_fonts: list[str] | None) -> list[_FontFace]:
+    if allowed_fonts is None:
+        return list(_installed_faces())
+    allowed = {font.casefold() for font in allowed_fonts}
+    return [face for face in _installed_faces() if face.postscript.casefold() in allowed]
+
+
+def _matching_faces(faces: list[_FontFace], font_family: str) -> list[_FontFace]:
+    exact = [face for face in faces if face.postscript.casefold() == font_family.casefold()]
+    if exact:
+        return exact
+    key = _font_key(font_family)
+    candidates = [face for face in faces if key in face.names or key in face.families]
+    return sorted(candidates, key=lambda face: (key != _font_key(face.postscript), key not in face.names, not face.regular))
+
+
+def resolve_font_name(font_family: str, allowed_fonts: list[str] | None = None) -> str:
+    candidates = _matching_faces(_available_faces(allowed_fonts), font_family)
+    if not candidates:
+        if allowed_fonts is not None:
+            raise PremiereError("font_not_allowed", 422, f"字体「{font_family}」不在当前可用字体偏好中。", details={"allowed_fonts": allowed_fonts})
+        raise PremiereError("font_not_installed", 422, f"本机未安装字体「{font_family}」。")
+    return candidates[0].postscript
+
+
+def normalize_font_names(fonts: list[str]) -> list[str]:
+    if not fonts:
+        return []
     faces = list(_installed_faces())
+    selected = []
+    for font in fonts:
+        candidates = _matching_faces(faces, font)
+        if not candidates:
+            raise PremiereError("font_not_installed", 422, f"本机未安装字体「{font}」。")
+        selected.append(candidates[0].postscript)
+    return list(dict.fromkeys(selected))
+
+
+def _choose_font(text: str, font_family: str | None, allowed_fonts: list[str] | None = None) -> _FontFace:
+    codepoints = {ord(char) for char in text if not char.isspace() and category(char) not in {"Cc", "Cf"}}
+    faces = _available_faces(allowed_fonts)
     if font_family:
-        key = _font_key(font_family)
-        candidates = [face for face in faces if key in face.names or key in face.families]
+        candidates = _matching_faces(faces, font_family)
         if not candidates:
             raise PremiereError("text_fit_font_unavailable", 422, f"找不到用于测量的已安装字体「{font_family}」。")
-        candidates.sort(key=lambda face: (key != _font_key(face.postscript), key not in face.names, not face.regular))
     else:
         defaults = ("arialmt", "microsoftyahei", "pingfangscregular", "notosanscjkscregular", "dejavusans")
         ranks = {name: index for index, name in enumerate(defaults)}
@@ -102,6 +142,16 @@ def _choose_font(text: str, font_family: str | None) -> _FontFace:
         if face.covers(codepoints):
             return face
     raise PremiereError("text_fit_glyphs_unavailable", 422, "找不到能显示这段文字的单一字体，请指定覆盖对应字形的已安装字体。")
+
+
+def choose_text_font(text: str, font_family: str | None, allowed_fonts: list[str] | None) -> str | None:
+    if font_family is not None:
+        return resolve_font_name(font_family, allowed_fonts)
+    if allowed_fonts is None:
+        return None
+    if not allowed_fonts:
+        raise PremiereError("font_not_allowed", 422, "当前偏好没有允许使用的字体。", details={"allowed_fonts": []})
+    return _choose_font(text, None, allowed_fonts).postscript
 
 
 def fit_text(

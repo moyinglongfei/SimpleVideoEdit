@@ -12,8 +12,9 @@ const props = withDefaults(defineProps<{
   draft?: Vertex[] | null
   selected?: number | null
   disabled?: boolean
+  maxHeight?: number
   label: string
-}>(), { draft: null, selected: null, disabled: false })
+}>(), { draft: null, selected: null, disabled: false, maxHeight: 600 })
 const emit = defineEmits<{
   select: [index: number | null]
   'add-point': [point: Vertex]
@@ -23,7 +24,6 @@ const frame = ref<HTMLDivElement | null>(null)
 const container = ref<HTMLDivElement | null>(null)
 const colors = ['#60a5fa', '#fbbf24', '#34d399', '#f472b6', '#a78bfa']
 const viewportInset = 28
-const viewportMaxHeight = 600
 let stage: Konva.Stage | undefined
 let layer: Konva.Layer | undefined
 let resizeObserver: ResizeObserver | undefined
@@ -46,12 +46,12 @@ function render() {
   const inset = Math.min(viewportInset, availableWidth / 8)
   const scale = Math.min(
     (availableWidth / 2 - inset) / (right / 2 - left / 2),
-    (viewportMaxHeight / 2 - inset) / (bottom / 2 - top / 2),
+    (props.maxHeight / 2 - inset) / (bottom / 2 - top / 2),
     2,
   )
   stage.size({
     width: Math.min(availableWidth, Math.ceil(right * scale - left * scale + 2 * inset)),
-    height: Math.min(viewportMaxHeight, Math.ceil(bottom * scale - top * scale + 2 * inset)),
+    height: Math.min(props.maxHeight, Math.ceil(bottom * scale - top * scale + 2 * inset)),
   })
   drawingLayer.setAttrs({ x: inset - left * scale, y: inset - top * scale, scaleX: scale, scaleY: scale })
   drawingLayer.destroyChildren()
@@ -143,7 +143,7 @@ onMounted(() => {
   render()
 })
 
-watch(() => [props.width, props.height, props.regions, props.draft, props.selected, props.disabled], render, { deep: true })
+watch(() => [props.width, props.height, props.regions, props.draft, props.selected, props.disabled, props.maxHeight], render, { deep: true })
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   stage?.destroy()

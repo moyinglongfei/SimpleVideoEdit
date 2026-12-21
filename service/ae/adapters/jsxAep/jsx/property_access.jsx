@@ -7,6 +7,23 @@ function valueType(property) {
     return "UNKNOWN";
 }
 
+function textJustificationName(value) {
+    if (value == null) return null;
+    var numeric = Number(value);
+    if (numeric === Number(ParagraphJustification.LEFT_JUSTIFY)) return "left";
+    if (numeric === Number(ParagraphJustification.CENTER_JUSTIFY)) return "center";
+    if (numeric === Number(ParagraphJustification.RIGHT_JUSTIFY)) return "right";
+    return null;
+}
+
+function textDocumentStyle(value) {
+    return {font: value.font, font_size: value.fontSize, fill_color: value.applyFill ? value.fillColor : null,
+        tracking: value.tracking, leading: value.autoLeading ? null : value.leading, baseline_shift: value.baselineShift,
+        justification: textJustificationName(value.justification),
+        apply_stroke: value.applyStroke, stroke_color: value.applyStroke ? value.strokeColor : null,
+        stroke_width: value.applyStroke ? value.strokeWidth : null, stroke_over_fill: value.applyStroke ? value.strokeOverFill : null};
+}
+
 function propertyValue(property, value) {
     var kind = valueType(property);
     if (kind === "SHAPE") {
@@ -16,9 +33,9 @@ function propertyValue(property, value) {
             feather_tensions: value.featherTensions, feather_rel_corner_angles: value.featherRelCornerAngles};
     }
     if (kind === "TEXT_DOCUMENT") {
-        return {text: value.text, font: value.font, font_size: value.fontSize,
-            fill_color: value.applyFill ? value.fillColor : null, apply_stroke: value.applyStroke,
-            stroke_color: value.applyStroke ? value.strokeColor : null, stroke_width: value.strokeWidth};
+        var style = textDocumentStyle(value);
+        style.text = value.text;
+        return style;
     }
     if (kind === "MARKER") {
         return {comment: value.comment, chapter: value.chapter, url: value.url, frame_target: value.frameTarget,
@@ -103,7 +120,7 @@ function keyframeState(property, index) {
     return frame;
 }
 
-function propertyDetails(property, path) {
+function propertyDetails(property, path, includeValue) {
     var type = valueType(property), count = property.numKeys;
     var result = {property_path: path, match_name: property.matchName, name: property.name, value_type: type,
         can_keyframe: property.canVaryOverTime && !(property.isSeparationLeader && property.dimensionsSeparated),
@@ -111,7 +128,12 @@ function propertyDetails(property, path) {
         keyframe_count: count, spatial: property.isSpatial,
         expression_enabled: property.canSetExpression && property.expressionEnabled};
     if (property.canSetExpression && property.expression) result.expression = property.expression;
-    try { result.value = propertyValue(property, property.value); } catch (error) { result.value = null; }
+    if (includeValue !== false) {
+        result.value = null;
+        if (result.can_set_value) {
+            try { result.value = propertyValue(property, property.value); } catch (error) {}
+        }
+    }
     if (count) {
         result.keyframes = [];
         for (var key = 1; key <= count; key++) result.keyframes.push(keyframeState(property, key));
@@ -125,8 +147,7 @@ function layerAnimation(layer) {
         walkProperties(roots[i].property, roots[i].path, function (property, path) {
             try {
                 if (!property.numKeys && !(property.canSetExpression && property.expression)) return;
-                var state = propertyDetails(property, path);
-                delete state.value;
+                var state = propertyDetails(property, path, false);
                 result.push(state);
             } catch (error) {}
         });

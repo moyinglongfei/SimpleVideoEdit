@@ -481,6 +481,9 @@ ExtendJSON.stringify((function (args) {
         var sourceIn = args.start_seconds == null ? null : snapToNearestFrame(secondsToTicks(args.start_seconds), frame);
         var duration = args.duration_seconds == null ? null :
             Math.max(1, nearestFrameIndex(secondsToTicks(args.duration_seconds), frame)) * frame;
+        if (args.script_item_id != null) {
+            duration = Math.max(frame, snapToNearestFrame(secondsToTicks(args.placement_seconds + args.duration_seconds), frame) - start);
+        }
         if (!(frame > 0 && start >= 0 && start + (duration || frame) <= maxTicks)) fail("invalid_time");
 
         var audioOnly = args.kind === "audio";
@@ -598,6 +601,9 @@ ExtendJSON.stringify((function (args) {
         var frame = Number(sequence.timebase);
         var start = snapToNearestFrame(secondsToTicks(args.placement_seconds), frame);
         var duration = snapToNearestFrame(secondsToTicks(args.duration_seconds), frame);
+        if (args.script_item_id != null) {
+            duration = Math.max(frame, snapToNearestFrame(secondsToTicks(args.placement_seconds + args.duration_seconds), frame) - start);
+        }
         if (!(frame > 0 && start >= 0 && duration >= frame && start + duration <= maxTicks)) fail("invalid_time");
         var track = sequence.videoTracks[args.video_track - 1];
         if (!track) fail("track_not_found");

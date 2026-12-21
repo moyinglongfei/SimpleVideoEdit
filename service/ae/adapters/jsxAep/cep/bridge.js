@@ -3,6 +3,7 @@ const http = require('http');
 const maxBodyBytes = 512 * 1024;
 
 function createAeBridge(evalScript) {
+    let evaluating = false;
     return http.createServer((request, response) => {
         function send(status, body) {
             if (response.writableEnded || response.destroyed) return;
@@ -48,9 +49,15 @@ function createAeBridge(evalScript) {
             if (!payload || typeof payload.to_eval !== 'string' || !payload.to_eval.trim()) {
                 return send(400, 'Expected to_eval with JSX source.');
             }
+            if (evaluating) return send(409, 'AfterEffects is busy');
+            evaluating = true;
             try {
-                evalScript(payload.to_eval, (result) => send(200, result));
+                evalScript(payload.to_eval, (result) => {
+                    evaluating = false;
+                    send(200, result);
+                });
             } catch (error) {
+                evaluating = false;
                 send(502, 'Unable to call After Effects.');
             }
         });

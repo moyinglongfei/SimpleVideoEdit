@@ -1,10 +1,10 @@
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import Field, model_validator
 
 from utils.time import FRAME_RATES
 
-from .layer import Layer, NonnegativeSeconds, PlaceLayerArgs
+from .layer import Finite, Layer, NonnegativeSeconds, PlaceLayerArgs
 from .ae_project import CompId, AeReadProjectArgs, SwitchCompositionArgs
 
 
@@ -50,18 +50,29 @@ class PrecomposeLayersArgs(SwitchCompositionArgs):
 
 # `ae_capture_frame` 的参数，用于指定要预览的合成和时间。
 class AeCaptureFrameArgs(AeReadProjectArgs):
-    comp_id: CompId | None = Field(default=None, description="可选。核对当前活动合成。")
+    comp_id: CompId | None = Field(default=None, description="目标合成 ID，省略时使用当前活动合成。")
     time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
                                       description="从合成起点算起的秒数。省略时使用播放头位置。")
     times_seconds: list[Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = Field(
         default=None, min_length=1, max_length=12, description="按顺序抓取多个时间点，合成为一张带标签的 PNG。",
     )
+    resolution: Literal["full", "half", "quarter"] = Field(default="half", description="AE 原生预览渲染分辨率，默认半分辨率。")
 
     @model_validator(mode="after")
     def choose_times(self) -> "AeCaptureFrameArgs":
         if self.time_seconds is not None and self.times_seconds is not None:
             raise ValueError("请在 time_seconds 和 times_seconds 中选择一项。")
         return self
+
+
+class AeExportCompositionArgs(AeReadProjectArgs):
+    comp_id: CompId | None = Field(default=None, description="目标合成 ID，省略时使用活动合成。")
+    output_path: str = Field(pattern=r"\S", description="尚不存在的 .mp4 文件绝对路径。")
+    output_template: str | None = Field(default=None, pattern=r"\S", description="AE 已安装的 H.264 输出模块模板名称，默认优先使用 15 Mbps。")
+    render_template: str | None = Field(default=None, pattern=r"\S", description="AE 已安装的渲染设置模板名称。")
+    render_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="覆盖 AE 原生渲染设置，使用 AE 可写的英文设置名。")
+    output_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="覆盖 AE 原生输出模块可写设置，编码器参数由 output_template 指定。")
+    export_range: Literal["entire", "work_area"] = "entire"
 
 
 # FastAPI 响应模型

@@ -1,8 +1,10 @@
 import sqlite3
+from os.path import normcase
+from pathlib import Path
 from uuid import uuid4
 
 from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFound
-from model.workspace import ProjectType, WorkspaceProject
+from model.workspace import HostTimeline, ProjectType, WorkspaceProject
 
 from ..connection import read_connection, write_connection
 from ..models import Workspace, utc_timestamp
@@ -80,11 +82,19 @@ def update_workspace_projects(workspace_id: str, projects: WorkspaceProject) -> 
         """, (pr_project_id, ae_project_id, pr_project_id, ae_project_id, now, workspace_id)).fetchone())
 
 
-def set_current_target(host: ProjectType, project_id: str, target_id: str | int) -> Workspace | None:
+def sync_host_timeline(host: ProjectType, timeline: HostTimeline | None) -> None:
     column = "pr_sequence_id" if host == "pr" else "ae_comp_id"
+    path = str(Path(timeline.project_path).resolve()) if timeline and timeline.project_path else None
+    path_match = "path COLLATE NOCASE" if host == "pr" else "path_key"
+    target = f"""CASE WHEN {host}_project_id IN (
+        SELECT project_id FROM {host}_project WHERE {path_match} = ?
+    ) THEN ? END"""
+    values = (normcase(path) if path and host == "ae" else path, timeline.id if timeline else None)
+    with read_connection() as connection:
+        if connection.execute(f"SELECT 1 FROM workspaces WHERE {column} IS NOT ({target}) LIMIT 1", values).fetchone() is None:
+            return
     with write_connection("workspace") as connection:
-        row = connection.execute(f"""
-            UPDATE workspaces SET {column}=?, updated_at=?
-            WHERE is_current=1 AND {host}_project_id=? AND {column} IS NOT ? RETURNING *
-        """, (target_id, utc_timestamp(), project_id, target_id)).fetchone()
-        return _record(row) if row else None
+        connection.execute(f"""
+            UPDATE workspaces SET {column}=({target}), updated_at=?
+            WHERE {column} IS NOT ({target})
+        """, (*values, utc_timestamp(), *values))

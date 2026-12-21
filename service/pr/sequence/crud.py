@@ -2,7 +2,6 @@ from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from service.workspace import set_current_target
 from exceptions import PremiereError
 from exceptions.premiere_tools import CAPTURE_FRAME_FAILURES, CREATE_SEQUENCE_FAILURES, SWITCH_SEQUENCE_FAILURES
 from model.sequence import PrCaptureFrameArgs, CreateSequenceArgs, SwitchSequenceArgs
@@ -74,12 +73,10 @@ def create_sequence(args: CreateSequenceArgs) -> dict:
 def switch_sequence(args: SwitchSequenceArgs) -> dict:
     """打开指定时间轴并确认活动序列。"""
     project = get_workspace_project(args.project_id)
-    result = evaluate(
+    return evaluate(
         SWITCH_SEQUENCE_SCRIPT, {**project, "sequence_id": args.sequence_id},
         "active_sequence_id", SWITCH_SEQUENCE_FAILURES, timeout=(1, 4),
     )
-    set_current_target("pr", project["project_id"], result["active_sequence_id"])
-    return result
 
 
 def pr_capture_frame(args: PrCaptureFrameArgs) -> dict:

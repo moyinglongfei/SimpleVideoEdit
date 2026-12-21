@@ -17,6 +17,18 @@ def require_script_timeline(timelines: dict, timeline_id: str | int | None) -> N
         raise PremiereError("script_timeline_not_found", 422, "请选择脚本所属工程内的序列或合成。")
 
 
+def resolve_script_timeline_id(item: dict, timelines: dict, project_id: str, host: ProjectType):
+    stored = item["timeline_id"]
+    if stored is not None:
+        return str(stored) if host == "pr" else int(stored)
+    scene = item["scene_layout"]
+    if scene and scene["project_id"] == project_id:
+        selected = scene["sequence_id" if host == "pr" else "comp_id"]
+        if selected is not None:
+            return selected
+    return next(iter(timelines)) if len(timelines) == 1 else None
+
+
 def _placements(connection: sqlite3.Connection, project_id: str, host: ProjectType, ids: set) -> dict:
     if not ids:
         return {}
@@ -49,19 +61,11 @@ def attach_timeline_materials(connection: sqlite3.Connection, project_id: str, h
     if not items:
         return
     timelines = project_timelines(connection, project_id, host)
-    id_type = str if host == "pr" else int
-    scene_key = "sequence_id" if host == "pr" else "comp_id"
-    single = next(iter(timelines)) if len(timelines) == 1 else None
     used = set()
     for item in items:
-        stored = item["timeline_id"]
-        selected = id_type(stored) if stored is not None else None
-        item["timeline_id"] = selected
-        scene = item["scene_layout"]
-        if selected is None:
-            selected = scene[scene_key] if scene and scene["project_id"] == project_id else None
-            if selected is None:
-                selected = single
+        selected = resolve_script_timeline_id(item, timelines, project_id, host)
+        if item["timeline_id"] is not None:
+            item["timeline_id"] = selected
         item["timeline"] = timelines.get(selected)
         if item["timeline"] is not None:
             used.add(selected)

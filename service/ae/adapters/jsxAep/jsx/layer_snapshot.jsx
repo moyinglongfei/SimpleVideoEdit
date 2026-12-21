@@ -106,8 +106,11 @@ function layerEffects(layer) {
         var state = {index: i, name: effect.name, match_name: effect.matchName, enabled: effect.enabled, parameters: []};
         walkProperties(effect, [], function (property, path) {
             try {
-                if (property.isTimeVarying || valueType(property) === "NO_VALUE") return;
-                state.parameters.push({property_path: path, value: propertyValue(property, property.value)});
+                if (property.isTimeVarying) return;
+                var type = valueType(property);
+                if (type === "NO_VALUE") return;
+                state.parameters.push({property_path: path, value: type === "CUSTOM_VALUE" || type === "UNKNOWN"
+                    ? null : propertyValue(property, property.value)});
             } catch (error) {}
         });
         effects.push(state);
@@ -142,8 +145,7 @@ function layerState(layer) {
             try {
                 var document = text.value;
                 result.text = document.text;
-                result.text_style = {font: document.font, font_size: document.fontSize,
-                    fill_color: document.applyFill ? document.fillColor : null};
+                result.text_style = textDocumentStyle(document);
             } catch (error) {}
         }
     }

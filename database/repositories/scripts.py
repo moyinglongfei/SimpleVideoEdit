@@ -3,12 +3,12 @@ import sqlite3
 from collections.abc import Iterable
 from uuid import uuid4
 
-from exceptions import PremiereError
+from exceptions import AfterEffectsError, PremiereError
 from model.workspace import ProjectType
 from utils.time import ticks_to_seconds
 
 from ..connection import read_connection, write_connection
-from .script_timelines import attach_timeline_materials, project_timelines, require_script_timeline
+from .script_timelines import attach_timeline_materials, project_timelines, require_script_timeline, resolve_script_timeline_id
 from .workspaces import require_current_project
 
 
@@ -130,10 +130,14 @@ def read_scripts(connection: sqlite3.Connection, project_id: str, script_id: str
     return list(scripts.values())
 
 
-def insert_script(project_id: str, name: str, chapters: list[dict], *, project_type: ProjectType = "pr") -> dict:
+def insert_script(project_id: str, name: str, chapters: list[dict], *, project_type: ProjectType = "pr",
+                  require_current: bool = True) -> dict:
     script_id = uuid4().hex
     with write_connection(f"scripts:{project_type}:{project_id}") as connection:
-        require_current_project(connection, project_id, project_type=project_type)
+        if require_current:
+            require_current_project(connection, project_id, project_type=project_type)
+        elif connection.execute(f"SELECT 1 FROM {project_type}_project WHERE project_id=?", (project_id,)).fetchone() is None:
+            raise PremiereError("project_not_found", 404, "找不到该工程。")
         connection.execute("INSERT INTO scripts (project_id, project_type, script_id, name) VALUES (?, ?, ?, ?)",
                            (project_id, project_type, script_id, name))
         _write_chapters(connection, project_id, script_id, chapters, project_type)
@@ -149,6 +153,30 @@ def list_scripts(project_id: str, *, project_type: ProjectType = "pr") -> list[d
 def get_script(project_id: str, script_id: str, *, project_type: ProjectType = "pr") -> dict | None:
     with read_connection() as connection:
         return next(iter(read_scripts(connection, project_id, script_id, project_type=project_type)), None)
+
+
+def get_script_item_placement(project_id: str, script_item_id: str, *, project_type: ProjectType) -> dict:
+    error = PremiereError if project_type == "pr" else AfterEffectsError
+    with read_connection() as connection:
+        require_current_project(connection, project_id, project_type=project_type)
+        row = connection.execute("""
+            SELECT i.start_ticks, i.end_ticks, i.timeline_id, scene.project_id AS canvas_project_id,
+                   scene.sequence_id, scene.comp_id
+            FROM script_items AS i JOIN chapters AS c USING (chapter_id) JOIN scripts AS s USING (script_id)
+            LEFT JOIN scene_layout AS scene ON scene.scene_layout_id=i.scene_layout_id
+            WHERE s.project_id=? AND s.project_type=? AND i.script_item_id=?
+        """, (project_id, project_type, script_item_id)).fetchone()
+        if row is None:
+            raise error("script_item_not_found", 404, "当前工作间的目标工程中找不到指定的脚本条目。")
+        item = dict(row)
+        item["scene_layout"] = {"project_id": row["canvas_project_id"], "sequence_id": row["sequence_id"], "comp_id": row["comp_id"]}
+        timelines = project_timelines(connection, project_id, project_type)
+        timeline_id = resolve_script_timeline_id(item, timelines, project_id, project_type)
+        if timeline_id is not None and timeline_id not in timelines:
+            raise error("script_timeline_not_found", 422, "脚本条目关联的时间轴已不存在。")
+        start, end = int(row["start_ticks"]), int(row["end_ticks"])
+        return {"timeline_id": timeline_id, "placement_seconds": ticks_to_seconds(start),
+                "duration_seconds": ticks_to_seconds(end - start)}
 
 
 def workspace_scripts() -> dict:
@@ -194,7 +222,7 @@ def replace_script(project_id: str, script_id: str, name: str, chapters: list[di
         return read_scripts(connection, project_id, script_id, project_type=project_type)[0]
 
 
-def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, duration_ticks: int) -> None:
+def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row | dict, duration_ticks: int) -> None:
     following = connection.execute("""
         SELECT i.script_item_id, i.start_ticks, i.end_ticks FROM script_items AS i
         JOIN chapters AS c USING (chapter_id)
@@ -215,6 +243,37 @@ def _retime_following_items(connection: sqlite3.Connection, item: sqlite3.Row, d
     connection.executemany("""
         UPDATE script_items SET start_seconds=?, end_seconds=?, start_ticks=?, end_ticks=? WHERE script_item_id=?
     """, times)
+
+
+def append_script_item(project_id: str, chapter_id: str, draft: dict, duration_ticks: int, *,
+                       project_type: ProjectType) -> dict:
+    with write_connection(f"scripts:{project_type}:{project_id}") as connection:
+        chapter = connection.execute("""
+            SELECT c.script_id, c.position FROM chapters AS c JOIN scripts AS s USING (script_id)
+            WHERE c.chapter_id=? AND s.project_id=? AND s.project_type=?
+        """, (chapter_id, project_id, project_type)).fetchone()
+        if chapter is None:
+            raise PremiereError("script_chapter_not_found", 404, "当前工程中找不到指定的章节。")
+        require_script_timeline(project_timelines(connection, project_id, project_type), draft["timeline_id"])
+        _validate_scene_layouts(connection, (draft["scene_layout_id"],))
+        previous = connection.execute("""
+            SELECT i.chapter_id, i.position, i.end_ticks FROM script_items AS i JOIN chapters AS c USING (chapter_id)
+            WHERE c.script_id=? AND c.position<=? ORDER BY c.position DESC, i.position DESC LIMIT 1
+        """, (chapter["script_id"], chapter["position"])).fetchone()
+        position = previous["position"] + 1 if previous and previous["chapter_id"] == chapter_id else 1
+        start = previous["end_ticks"] if previous else "0"
+        item_id = uuid4().hex
+        connection.execute("""
+            INSERT INTO script_items (script_item_id, chapter_id, position, text, type, start_seconds, end_seconds,
+                start_ticks, end_ticks, audio_element_ids_json, other_element_ids_json, scene_layout_id, timeline_id)
+            VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, '[]', '[]', ?, ?)
+        """, (item_id, chapter_id, position, draft["text"], draft["type"], start, start,
+              draft["scene_layout_id"], draft["timeline_id"]))
+        _retime_following_items(connection, {"script_id": chapter["script_id"], "script_item_id": item_id,
+                                            "chapter_position": chapter["position"], "position": position,
+                                            "start_ticks": start}, duration_ticks)
+        return {**read_scripts(connection, project_id, chapter["script_id"], project_type=project_type)[0],
+                "script_item_id": item_id}
 
 
 def patch_script_item(project_id: str, script_item_id: str, changes: dict, duration_ticks: int | None, *,

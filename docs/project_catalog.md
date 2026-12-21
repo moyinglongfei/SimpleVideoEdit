@@ -118,7 +118,7 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `created_at` | `TEXT NOT NULL` | 同步该版本的时间。 |
 | `changes_json` | `TEXT NOT NULL` | 字段的 `path`、`before` 和 `after`，合成、图层和文件夹以稳定 ID 定位。 |
 
-应用启动流程各自挂载 PR 和 AE 观察器。已手动打开应用时，也可调用对应的 `pr_start_app` 或 `ae_start_app` 挂载。AE 仅在自己的队列空闲时读取 `Project.revision`，计数或工程变化时读快照，并以 3 秒为兜底扫描阈值。只切换活动合成或改变保存状态时，不生成编辑版本。编辑前先读取实时快照并核对当前版本，冲突返回版本之后的变更。直接调用 API 时传 `expected_version`，MCP 在连接内记录已送达的工程版本。
+应用启动流程各自挂载 PR 和 AE 观察器。已手动打开应用时，也可调用对应的 `pr_start_app` 或 `ae_start_app` 挂载。AE 仅在自己的队列空闲时读取 `Project.revision` 和活动合成，工程、版本或工作间活动合成变化时获取快照；只有版本无法读取时才每 3 秒补查活动合成。工程目录保留全部合成的基础信息，但自动同步仅展开工作间活动合成的图层，其他合成沿用上次同步的图层缓存。显式读写和跨合成操作同步实际涉及的合成。`switch_composition` 关闭其他合成查看器并立即更新工作间活动合成。单纯切换或改变保存状态不会产生编辑版本，首次获取合成图层或发现其变化时会同步相应版本。编辑前读取操作目标并核对版本，冲突返回版本之后的变更。直接调用 API 时传 `expected_version`，MCP 在连接内记录已送达的工程版本。
 
 版本增量可通过 `GET /api/ae/projects/{project_id}/changes?after_version=0` 查询。
 

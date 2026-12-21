@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from model.api import ApiError, HealthStatus
 
 from .lifecycle import lifespan
-from .routes import downloads, projects, tools, workspaces
+from .routes import downloads, preferences, projects, tools, workspaces
 
 
 app = FastAPI(
@@ -18,6 +18,7 @@ async def health() -> HealthStatus:
 
 
 app.include_router(workspaces.router)
+app.include_router(preferences.router)
 app.include_router(downloads.router)
 app.include_router(projects.router)
 app.include_router(tools.router)

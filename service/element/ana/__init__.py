@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from exceptions import PremiereError
-from model.pr_element import AnalyzeAudioArgs, AnalyzeMediaArgs
+from model.pr_element import AnalyzeAudioArgs, AnalyzeMediaArgs, TrackVideoArgs
 from utils.file_names import file_type
 
 from .audio import _read_audio_analysis, analyze_audio
@@ -83,4 +83,13 @@ def analyze_media(args: AnalyzeMediaArgs) -> dict:
     raise PremiereError("media_analysis_unsupported", 422, "仅支持图片、音频和视频素材。")
 
 
-__all__ = ["analyze_audio", "analyze_media"]
+def track_video(args: TrackVideoArgs) -> dict:
+    path = _media_path(args.media_path)
+    try:
+        from .tracking import track_frames
+    except ImportError as error:
+        raise PremiereError("opencv_unavailable", 503, "无法加载 OpenCV，请安装 opencv-python-headless。") from error
+    return track_frames(path, args)
+
+
+__all__ = ["analyze_audio", "analyze_media", "track_video"]

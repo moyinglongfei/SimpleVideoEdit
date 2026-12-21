@@ -11,6 +11,8 @@ from exceptions import AfterEffectsError, PremiereError, WorkspaceProjectNotFoun
 from model.pr_element import NativePlacementArgs
 from model.pr_project import ProjectArgs, ProjectEditArgs
 from model.tool import BatchToolArgs
+from model.ae_project import AeReadProjectArgs
+from service.ae.project.version import AeBatchEditRun
 from service.pr.project.batch import BatchEditRun
 
 from .operation_log import log_batch_steps, log_tool_arguments, log_tool_result, record_operation
@@ -101,13 +103,70 @@ def batch_adjust(
     progress: Callable[[int, str | None], None] | None = None,
 ) -> dict:
     """在同一个队列任务中执行批量步骤。"""
-    from .dispatch import PR_BATCH_TOOLS, dispatch_step, start_batch_edit
+    from .dispatch import AE_BATCH_TOOLS, PR_BATCH_TOOLS, batch_uses_ae, dispatch_step, start_batch_edit
+
+    if batch_uses_ae(args.model_dump()):
+        return _execute_ae_batch(args, AE_BATCH_TOOLS, expected_version=expected_version,
+                                 include_changes=include_changes, progress=progress)
 
     return _execute_batch(
         args, models={name: tool.INPUT_MODEL for name, tool in PR_BATCH_TOOLS.items()}, batch_name="batch_adjust",
         invoke=dispatch_step, start_edit=start_batch_edit,
         expected_version=expected_version, include_changes=include_changes, progress=progress,
     )
+
+
+def _execute_ae_batch(args: BatchToolArgs, tools: dict, *, expected_version: int | None, include_changes: bool,
+                      progress: Callable[[int, str | None], None] | None) -> dict:
+    models = {name: tool.INPUT_MODEL for name, tool in tools.items()}
+    _validate_calls(args, models, "batch_adjust")
+    if args.sequence_id is not None:
+        raise AfterEffectsError("batch_invalid_tool", 422, "AE 批量编辑请在步骤中指定 comp_id。")
+    comp_ids = sorted({call.arguments[field] for call in args.calls for field in ("comp_id", "target_comp_id")
+                       if type(call.arguments.get(field)) is int})
+    editor = AeBatchEditRun(AeReadProjectArgs(project_id=args.project_id), expected_version, comp_ids)
+    results: list[dict] = []
+    for index, call in enumerate(args.calls):
+        if progress is not None:
+            progress(index, call.name)
+        step = {"index": index, "name": call.name}
+        with record_operation(call.name, persist=False) as operation:
+            try:
+                arguments = _resolve(call.arguments, index, results)
+                if arguments.get("project_id") is None and arguments.get("project_path") is None:
+                    arguments["project_id"] = editor.project_id
+                inputs = models[call.name].model_validate(arguments)
+                log_tool_arguments(operation, inputs, editor.version)
+                result = editor.invoke(tools[call.name].execute, inputs)
+            except (PremiereError, AfterEffectsError, ValidationError, WorkspaceProjectNotFound, DatabaseError) as cause:
+                if isinstance(cause, (PremiereError, AfterEffectsError)):
+                    error = cause
+                elif isinstance(cause, ValidationError):
+                    error = _validation_error(cause)
+                else:
+                    error = AfterEffectsError("ae_batch_step_failed", 503, str(cause))
+                operation.error_code = error.code
+                step.update(status="failed", error={"code": error.code, "message": str(error),
+                                                    "http_status": error.status, **error.details})
+            except Exception:
+                _logger.exception("AE 批量工具步骤执行失败（%s）", call.name)
+                step.update(status="failed", error={"code": "internal_error", "message": "工具执行失败。"})
+            else:
+                log_tool_result(operation, result)
+                step.update(status=operation.status, result=result)
+        results.append(step)
+        if progress is not None:
+            progress(len(results), None)
+        if step["status"] != "succeeded":
+            break
+    final = editor.finish(include_changes=include_changes)
+    skipped = len(args.calls) - len(results)
+    failed = results[-1]["status"] != "succeeded"
+    if failed:
+        final.update(failed_index=results[-1]["index"], mutation_error="batch_step_failed")
+    log_batch_steps(results, skipped)
+    return {**final, "results": results, "skipped_count": skipped,
+            "completed": not failed and not skipped and final.get("saved") is not False}
 
 
 def _execute_batch(

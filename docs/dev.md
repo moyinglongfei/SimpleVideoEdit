@@ -42,11 +42,17 @@ from service.ae.adapters.jsxAep import evaluate
 info = evaluate("return {version: String(app.version), label: args.label};", {"label": "AE 连通性检查"})
 ```
 
-AE 工程入口在 `service/ae/project/`，参数模型在 `model/ae_project.py`。FastAPI 和 MCP 提供 `ae_create_project`、`ae_read_project`、`list_projects`、`update_project` 和 `delete_project`。创建默认写入 `projects/工程名/工程名.aep`，可用 `switch_workspace` 关联到工作间。`ae_read_project` 默认实时同步工作间的 AE 工程。工作间尚未选择时，可读取 AE 当前打开的工程。传入 `project_id` 可直接查 SQLite。各合成的 `layers` 按时间轴顺序列出图层 ID、时间范围、来源、静态变换和效果。`list_projects` 查看已登记的工程。更新可保存、另存或修改色深。删除将已关闭的本地工程改名为同目录的 `.deleted` 文件，移除登记并返回恢复路径。
+AE 工程入口在 `service/ae/project/`，参数模型在 `model/ae_project.py`。FastAPI 和 MCP 提供 `ae_create_project`、`ae_read_project`、`list_projects`、`update_project` 和 `delete_project`。创建默认写入 `projects/工程名/工程名.aep`，可用 `switch_workspace` 关联到工作间。`ae_read_project` 默认实时同步工作间活动合成的图层详情，并保留其他合成的目录与缓存。工作间尚未选择时，可读取 AE 当前打开的工程。传入 `project_id` 可直接查 SQLite。各合成的 `layers` 按时间轴顺序列出最近同步的图层 ID、时间范围、来源、静态变换和效果。`list_projects` 查看已登记的工程。更新可保存、另存或修改色深。删除将已关闭的本地工程改名为同目录的 `.deleted` 文件，移除登记并返回恢复路径。
 
 FastAPI 和 MCP 都提供四个 AE 生命周期工具。`ae_start_app` 启动 Windows 上的 After Effects 并返回 `bridge_ready`，自定义安装可传 `executable_path`。`ae_open_project` 接收 `.aep` 绝对路径或 AE 工程 ID，打开后将其关联到当前工作间。`ae_close_project` 保存并关闭工程，可用路径或 ID 核对目标。`ae_quit_app` 保存工程并正常退出应用。工程操作通过 AE Link 执行。首次未保存的工程会另存到 `projects/AE-Recovery-*.aep`，路径随结果返回。
 
-AE 合成工具包括 `create_composition`、`switch_composition` 和 `ae_capture_frame`。用 `ae_read_project` 查询合成 ID。创建合成后会打开它并保存工程。抓帧使用当前活动合成，时间相对于合成起点；给 `times_seconds` 传多个时间点会得到一张带时间标签的 PNG。抓帧由 AE 原生渲染队列执行，按已保存输出模块模板的实际格式优先选择 PNG，也支持 TIFF、Photoshop 和 JPEG。可在 AE 的「编辑 → 模板 → 输出模块」中保存自定义 PNG 序列模板。
+AE 合成工具包括 `create_composition`、`switch_composition`、`ae_capture_frame` 和 `ae_export_composition`。用 `ae_read_project` 查询合成 ID。创建合成后会打开它并保存工程。抓帧传 `comp_id` 时渲染指定合成，省略时使用活动合成，时间相对于合成起点；给 `times_seconds` 传多个时间点会得到一张带时间标签的 PNG。抓帧由 AE 原生渲染队列执行，`resolution` 默认 `half`，可选 `quarter` 或 `full`，返回原合成尺寸 `composition_width`、`composition_height` 供坐标换算。按已保存输出模块模板的实际格式优先选择 PNG，也支持 TIFF、Photoshop 和 JPEG。可在 AE 的「编辑 → 模板 → 输出模块」中保存自定义 PNG 序列模板。
+
+`ae_export_composition` 导出 H.264 MP4 视频，`output_path` 为未存在的绝对路径，`export_range` 可选 `entire` 或 `work_area`，可指定本机已安装的 H.264 `output_template`，默认优先使用 15 Mbps。还可传 `render_template`、`render_settings` 和 `output_settings` 覆盖 AE 原生可写设置，设置名称使用 AE 的英文键。H.264 码率、硬件或软件编码方式等通过 AE 中保存的输出模块模板配置。指定 `comp_id` 时直接渲染目标合成。导出使用 AE 队列并等待视频完成。
+
+`place_element` 的原生形状可传 `stroke_color`、`stroke_width`、`stroke_opacity_percent` 和 `repeater`，重复器支持副本数、偏移、位置、旋转、缩放和首尾不透明度。文字可传 `tracking`、`leading`、`baseline_shift`、`justification`、`stroke_color`、`stroke_width` 和 `stroke_over_fill`。传 `fill_color: null` 关闭填充。
+
+AE Link 同时只执行一条 JSX。若调用方超时但 AE 尚未完成，新的请求会返回 `ae_bridge_busy`，直到原请求回调。编辑前若 AE 原生版本与已同步快照一致，且目标合成已在该版本读取过，则直接利用缓存并保留原生版本校验。
 
 | 包 | 操作 |
 | --- | --- |
@@ -107,7 +113,29 @@ Invoke-RestMethod -Method Post `
 
 ### Premiere Pro 素材与属性工具
 
+`track_video` 是独立的本地 OpenCV 视频追踪工具，无需连接 PR 或 AE。传 `media_path`、从 0 开始的锚点 `start_frame`（可用 `initial_frame` 或 `anchor_frame`）以及目标区域 `region: {x, y, width, height}`，可选 `end_frame`（不含）。默认双向追踪，连续丢失超过 `max_missing_frames` 时结束该方向，并去掉边缘丢失帧；`bidirectional=false` 保留仅向后逐帧追踪。区域原点为视频左上角，单位为原视频像素。返回每个解码帧的 `position`（中心点）、`width`、`height`、`rotation_degrees`（顺时针）、`time_seconds` 和 `tracked`。失败帧的几何字段为 `null`。纯色色块采用颜色轮廓追踪，明显单色文字采用颜色掩膜与旋转缩放模板匹配，其他区域采用光流和仿射变换；模板与光流的旋转以初始矩形为 0 度。对称目标的旋转存在歧义，遮挡或画面跳切可能丢失追踪。
+
+默认 `fit_curves=false`，Agent 应先按镜头识别并标记移动元素，依据逐帧追踪数据自行判断关键节点和运动节奏。难以判断时才传 `fit_curves=true`，返回 `ae_animation.tracks` 作为 AE 关键帧和速度曲线的参考。追踪数据和拟合结果均仅供参考，Agent 须结合合成尺寸、锚点、设计意图和 AE 预览自行调整，禁止逐帧写入或完整照搬拟合结果。拟合关键帧时间相对首次有效帧，位置为原视频像素，缩放和旋转相对锚点尺寸与角度。拟合使用归一化 cubic Bézier 曲线，关键节点最小间隔三帧，返回每轨的拟合最大误差；仅对确认追踪的采样拟合，未观测帧的动画值属于插值估计。
+
+固定位置的彩色棋盘格采用 `tracking_method="checker_grid"`，锚点选择网格完整可见的帧，每帧额外返回 `visible_cells`、`reference_cells`、`visible_ratio` 和 `visible_bounds`。比例以锚点可识别的采样格子为基准，用来分析揭示或消失，不代表不透明度；几何参数保持标记区域的完整尺寸。
+
+`analyze_visibility=true` 返回逐帧 `visibility`，包括可检测像素数、最大观测面积比例、画面占比、原始像素轮廓、边界变化和扩张/收缩侧。`changed_regions.gained/lost` 提供相邻帧轮廓差分的近似新增和消失区域，`visibility_analysis.boundary_frames` 保留可见区间外紧邻的检测结果。可传 `visibility_region` 指定完整变化区域（包含锚点区域），适用于从小到大的单色生长或遮罩擦除。光流只能估计几何变换时会明确报告像素面积不可用；棋盘格面积依据采样单元。面积及边界只能描述可见变化，缩放、路径生长和遮罩揭示的制作机制还应结合参考画面内部特征判断。
+
+字体偏好可在前端工作间的「偏好」区域新建、修改或切换。每条记录持有 `preference_id`，全局仅有一条当前偏好。`allowed_fonts` 保存允许使用的本机字体 PostScript 名称，`null` 允许所有本机字体，`[]` 禁止部署文字。Agent 在放置原生文字或字幕前调用 `read_preference` 获取 `available_fonts`。服务校验 PR 原生文字、字幕和 AE 文字的字体，偏好限制启用且未指定字体时只从白名单选择。
+
+偏好 API 支持 `GET /api/preferences`、`GET /api/preferences/current`、`GET /api/preferences/fonts`、`POST /api/preferences`、`PUT /api/preferences/{preference_id}` 和 `POST /api/preferences/{preference_id}/activate`。新建和保存后自动切换到该偏好。
+
+每条偏好通过 `prompt_preset_id` 选择 MCP 提示词预设。提示词条目保存名称和正文，预设通过有序的 `prompt_ids` 引用条目。独立的「管理提示词和预设」页面（`#/prompts`）可以新建和修改条目、预设及其引用顺序，工作间的偏好界面用于选择预设。数据库初始化时将原有 MCP 提示词分组写入默认预设，已有条目和预设的编辑会保留。
+
+提示词管理 API 为 `/api/preferences/prompts` 和 `/api/preferences/prompt-presets`，支持 GET 列表、POST 新建及 PUT `/{id}` 更新。每次 MCP 连接时读取 `GET /api/preferences/current/instructions`，按当前偏好所选预设的条目顺序拼合正文，并通过 MCP 初始化响应的 `instructions` 传给 Agent。切换偏好或修改预设后，重新连接 MCP 即会使用最新内容。
+
+Agent 可调用 `read_prompt` 查询提示词目录（不传参数）、单个条目（`prompt_id`）或完整预设（`prompt_preset_id`）。传入 `prompt_preset_id` 和 `activate: true` 将当前偏好的预设切换为指定预设，并立即返回按顺序拼接的正文供当前会话使用。
+
 通过 `GET /api/tools` 查看输入结构，通过 `POST /api/tools/{name}/invoke` 调用。工具使用当前工作间的工程及其活动序列。直接发 HTTP 编辑请求时通过 `expected_version` 核对版本。`project_id` 和 `sequence_id` 可用于核对编辑目标。
+
+PR 的图片、视频、音频、原生文字、字幕和调整图层，以及 AE 的 `place_element`、`place_precomposition` 都支持顶层 `script_item_id`。传入后自动使用该条目的最新 `placement_seconds` 和 `duration_seconds`，已有的手动时间被覆盖。PR 会按序列帧对齐条目的起止时间，素材的截取入点仍可单独指定。
+
+支持布局的放置工具可以同时传入顶层 `script_item_id` 和 `layout: {"layout_id": "区域ID"}`，布局默认引用同一脚本条目。单独指定布局或引用其他条目时使用 `layout: {"script_item_id": "条目ID", "layout_id": "区域ID"}`。PR 沿用矩形区域的放置规则，AE 使用布局区域中心作为图层位置。布局画布和脚本关联的目标时间轴须与当前放置目标一致。
 
 | 工具 | 用途 |
 | --- | --- |
@@ -203,7 +231,7 @@ AE 在合成、图层、效果或关键帧工具编辑成功后自动保存当�
 
 后端会从打开的 Premiere 24.x 工程读取实时快照。它监听 CEP 内的变化信号，也定期核对细粒度属性。版本冲突返回 `409 version_conflict`，其中 `current_version` 是新版本，`changes` 包含请求版本之后的每次变化及字段前后值。也可用 `GET /api/project/changes?after_version=旧版本` 查询当前工程，或通过 `/api/projects/{project_id}` 及其 `/changes` 子路径查看指定工程。
 
-Python 调用方可用 `tools.client.ProjectToolSession`。直接 HTTP 写入使用外层 `expected_version` 参数，MCP 调用由 `clients/mcp_server.py` 管理版本。
+Python 调用方可用 `tools.client.ProjectToolSession`。直接 HTTP 写入使用外层 `expected_version` 参数，MCP 调用由 `client/MCP/tool_calls.py` 管理版本。
 
 ### 批量调整
 
@@ -222,17 +250,22 @@ Python 调用方可用 `tools.client.ProjectToolSession`。直接 HTTP 写入使
 
 步骤失败时返回逐项 `results`、`failed_index` 和 `skipped_count`。已确认的改动会保留。遇到未确认的改动时，后端尝试同步工程的实时状态，并暂缓自动保存。
 
+AE 也使用 `batch_adjust`，支持同一工程的合成创建、图层、预合成、效果、图钉和关键帧编辑。AE 和 PR 分开提交批次。AE 步骤依次执行并返回原生编辑结果与 ID（可供 `$ref` 使用），整批结束后一次保存工程、回读涉及的合成及活动合成并同步版本。AE 的工具调用、批量任务与定时工程观察共用单线程 FIFO 队列，观察任务最多保留一个待处理的采样，不会在批次中途插入。
+
 ### MCP 接入
 
-`clients/mcp_server.py` 通过 stdio 提供 Premiere 和 After Effects 工具。它读取工具注册表，将请求转发给已经启动的 FastAPI。版本同步、自动保存和操作日志都由 FastAPI 处理。
+`client/MCP/main.py` 建立 stdio 连接并集中挂载通知 API。`tool_calls.py` 注册工具并将调用转发给已启动的 FastAPI，`script_context.py` 负责脚本快照和差异。版本同步、自动保存和操作日志都由 FastAPI 处理。
+
+- 主动通知通过 `Notifications.mount(resource, path, resource_keys=...)` 挂载。后端 SSE 的资源键命中后，MCP 重读已挂载的 API。首次读取建立基准，内容有变化时向订阅该资源 URI 的客户端推送更新。工具进度和旧版批量任务日志也由 `notifications.py` 发送。
+- 工具前检查通过 `ToolNotifications.mount(key, path, compare=...)` 挂载。每次收到已注册的工具调用都会在执行前重读已挂载的 API，变化随本次结果返回，使用挂载时指定的字段名。脚本计划变化仍会在执行前拦下受检查的编辑。两种机制各自保存比较基准，当前都挂载 `GET /api/workspace/scripts`。
 
 安装 `requirements.txt` 后，在项目根目录的 PowerShell 中把服务注册给本机 Codex。`--base-url` 请填实际的后端地址，默认端口为 `8000`。
 
 ```powershell
-codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\python.exe" -m clients.mcp_server --base-url http://127.0.0.1:8000
+codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\python.exe" -m client.MCP.main --base-url http://127.0.0.1:8000
 ```
 
-在服务命令末尾加 `--start-premiere`，MCP 子进程启动时会通过 FastAPI 在后台调用 `pr_start_app`。握手和工具列表可立即返回，首个工具调用会等待这次启动尝试结束。FastAPI 须已运行，且 MCP 子进程能访问它。
+在服务命令末尾加 `--start-premiere` 或 `--start-ae`，MCP 子进程会通过 FastAPI 在后台调用对应的 `pr_start_app` 或 `ae_start_app`。可以同时传入两个参数。握手和工具列表可立即返回，通过 `read_workspace` 查看连接状态。FastAPI 须已运行，且 MCP 子进程能访问它。
 
 开启新的 Codex 聊天后，可调用 `ae_read_project` 和 `pr_read_project` 读取两边的工程。AE 通过 AE Link 执行合成及图层工具，PR 通过 Pymiere Link 执行序列及剪辑工具。其他支持 stdio 的宿主可使用同一启动命令和参数。[Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
 

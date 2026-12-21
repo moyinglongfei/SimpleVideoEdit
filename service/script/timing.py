@@ -1,5 +1,7 @@
-from exceptions import PremiereError
+from database.repositories.scripts import get_script_item_placement
+from exceptions import AfterEffectsError, PremiereError
 from model.script import ChapterDraft, ScriptItemDraft, TimelineId
+from model.workspace import ProjectType
 from utils.time import TICKS_PER_SECOND, seconds_to_ticks, ticks_to_seconds
 
 
@@ -11,8 +13,19 @@ def _quick_subtitle_ticks(text: str) -> int:
 _AUTO_DURATION = {"快速字幕": _quick_subtitle_ticks}
 
 
-def _time_item(item: ScriptItemDraft, start: int, chapter_position: int, position: int) -> tuple[dict, int]:
-    location = {"chapter_position": chapter_position, "position": position}
+def resolve_placement(project_id: str, script_item_id: str, timeline_id: TimelineId | None, *, project_type: ProjectType) -> dict:
+    placement = get_script_item_placement(project_id, script_item_id, project_type=project_type)
+    item_timeline = placement.pop("timeline_id")
+    error = PremiereError if project_type == "pr" else AfterEffectsError
+    if item_timeline is not None and timeline_id is not None and item_timeline != timeline_id:
+        raise error("script_timeline_mismatch", 409, "脚本条目关联的时间轴与放置目标不一致。")
+    if placement["placement_seconds"] < 0 or placement["duration_seconds"] <= 0:
+        raise error("invalid_time", 422, "脚本条目的时间范围无效。")
+    target = "sequence_id" if project_type == "pr" else "comp_id"
+    return {**placement, target: item_timeline if item_timeline is not None else timeline_id}
+
+
+def item_duration_ticks(item: ScriptItemDraft, **location: int) -> int:
     if item.duration_seconds is not None:
         duration = seconds_to_ticks(item.duration_seconds)
     else:
@@ -23,6 +36,12 @@ def _time_item(item: ScriptItemDraft, start: int, chapter_position: int, positio
         duration = estimate(item.text)
     if duration == 0:
         raise PremiereError("chapter_duration_too_short", 422, "条目时长不足一个 tick。", details=location)
+    return duration
+
+
+def _time_item(item: ScriptItemDraft, start: int, chapter_position: int, position: int) -> tuple[dict, int]:
+    location = {"chapter_position": chapter_position, "position": position}
+    duration = item_duration_ticks(item, **location)
     end = start + duration
     try:
         end_seconds = ticks_to_seconds(end)

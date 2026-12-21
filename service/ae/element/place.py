@@ -2,8 +2,9 @@ from pathlib import Path
 
 from database.connection import DatabaseError
 from database.repositories.project_timeline import find_analysis_element
-from model.ae_element import FootageElementArgs, PlaceElementArgs
+from model.ae_element import FootageElementArgs, PlaceElementArgs, TextElementArgs
 from model.layer import PlaceMaskArgs
+from service.preference import placement_font
 
 from ..layer.crud import _PROPERTY_WRITE_JSX, _run_layer_operation
 from ..project.crud import _error
@@ -11,7 +12,13 @@ from ..project.crud import _error
 
 def place_element(args: PlaceElementArgs) -> dict:
     """将文件素材或 AE 原生元素放进指定合成，保存后同步素材和图层。"""
-    values = args.model_dump(exclude={"project_id", "project_path", "comp_id"}, exclude_none=True)
+    values = args.model_dump(exclude={"project_id", "project_path", "comp_id", "script_item_id", "layout"}, exclude_none=True)
+    if getattr(args.element, "fill_color", False) is None:
+        values["element"]["fill_color"] = None
+    if isinstance(args.element, TextElementArgs):
+        font = placement_font(args.element.text, args.element.font)
+        if font is not None:
+            values["element"]["font"] = font
     if isinstance(args.element, FootageElementArgs):
         media_path = args.element.media_path
         if args.element.element_id is not None:
@@ -31,7 +38,7 @@ def place_element(args: PlaceElementArgs) -> dict:
         except (OSError, ValueError, RuntimeError) as error:
             raise _error("ae_media_not_found") from error
         values["element"].pop("element_id", None)
-    return _run_layer_operation("place_element", args, values)
+    return _run_layer_operation("place_element", args, values, shared_script=_PROPERTY_WRITE_JSX)
 
 
 def place_mask(args: PlaceMaskArgs) -> dict:

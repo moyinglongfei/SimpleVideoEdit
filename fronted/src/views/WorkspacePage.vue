@@ -28,6 +28,19 @@ const aeProjectId = ref('')
 const saving = ref(false)
 const saveError = ref('')
 const connectionError = ref(false)
+const preferences = ref<Schemas['Preference'][] | null>(null)
+const preferenceId = ref<string | null>(null)
+const promptPresetId = ref('default')
+const promptPresets = ref<Schemas['PromptPreset'][] | null>(null)
+const presetReadError = ref(false)
+const localFonts = ref<string[] | null>(null)
+const allFonts = ref(true)
+const selectedFonts = ref<string[]>([])
+const fontSearch = ref('')
+const preferenceBusy = ref(false)
+const preferenceError = ref('')
+const preferenceReadError = ref(false)
+const fontReadError = ref(false)
 const operations = ref<Operation[] | null>(null)
 const historyError = ref(false)
 const older = ref<Operation[] | null>(null)
@@ -56,6 +69,10 @@ const adobeHosts: { id: Host; name: string; link: string; timeline: string }[] =
 ]
 const activePR = computed(() => prProjects.value.find((project) => project.project_id === workspace.value?.pr_project_id))
 const activeAE = computed(() => aeProjects.value.find((project) => project.project_id === workspace.value?.ae_project_id))
+const activePreference = computed(() => preferences.value?.find((item) => item.is_current))
+const selectedPreference = computed(() => preferences.value?.find((item) => item.preference_id === preferenceId.value))
+const fontOptions = computed(() => [...new Set([...(localFonts.value ?? []), ...selectedFonts.value])]
+  .filter((font) => font.toLowerCase().includes(fontSearch.value.toLowerCase())))
 const youtubeSession = computed(() => youtubeLogin.value?.session)
 const youtubeActive = computed(() => ['opening', 'awaiting_confirmation', 'saving', 'retrying_download', 'cancelling']
   .includes(youtubeSession.value?.status ?? ''))
@@ -115,6 +132,21 @@ function refreshWorkspace(changed: (key: string) => boolean = () => true) {
   }, connectionError)
   if (changed('project:pr')) load('pr', () => api.listProjects('pr'), (rows) => { prProjects.value = rows })
   if (changed('project:ae')) load('ae', () => api.listProjects('ae'), (rows) => { aeProjects.value = rows })
+  if (changed('preferences')) load('preferences', api.listPreferences, (rows) => {
+    if (preferenceBusy.value) return
+    const previous = selectedPreference.value
+    preferences.value = rows
+    if (previous && promptPresetId.value === previous.prompt_preset_id && selectedPreference.value) {
+      promptPresetId.value = selectedPreference.value.prompt_preset_id
+    }
+    if (preferenceId.value === null || (preferenceId.value && !selectedPreference.value)) {
+      choosePreference(activePreference.value?.preference_id ?? '')
+    }
+  }, preferenceReadError)
+  if (changed('preferences')) load('fonts', api.listLocalFonts, (fonts) => { localFonts.value = fonts }, fontReadError)
+  if (changed('preferences')) load('promptPresets', api.listPromptPresets, (rows) => {
+    promptPresets.value = rows
+  }, presetReadError)
   if (changed('host-timelines')) load('host-timelines', api.getHostTimelines, (result) => {
     hostTimelines.value = result
   }, hostStateError)
@@ -129,6 +161,35 @@ function refreshWorkspace(changed: (key: string) => boolean = () => true) {
     }
     operations.value = rows
   }, historyError)
+}
+
+function choosePreference(id: string) {
+  preferenceId.value = id
+  promptPresetId.value = selectedPreference.value?.prompt_preset_id ?? 'default'
+  allFonts.value = selectedPreference.value?.allowed_fonts == null
+  selectedFonts.value = [...(selectedPreference.value?.allowed_fonts ?? [])]
+  fontSearch.value = ''
+  preferenceError.value = ''
+}
+
+async function applyPreference(activateOnly = false) {
+  if (preferenceBusy.value) return
+  preferenceBusy.value = true
+  preferenceError.value = ''
+  try {
+    const id = preferenceId.value ?? ''
+    const updated = activateOnly ? await api.activatePreference(id)
+      : await api.savePreference(id, { allowed_fonts: allFonts.value ? null : selectedFonts.value, prompt_preset_id: promptPresetId.value })
+    if (controller.signal.aborted) return
+    preferences.value = [updated, ...(preferences.value ?? []).filter((item) => item.preference_id !== updated.preference_id)
+      .map((item) => ({ ...item, is_current: false }))]
+    choosePreference(updated.preference_id)
+  } catch (error) {
+    if (!controller.signal.aborted) preferenceError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    preferenceBusy.value = false
+    if (!controller.signal.aborted) refreshWorkspace((key) => key === 'preferences')
+  }
 }
 
 async function handleYoutubeLogin(action: 'start' | 'confirm' | 'cancel' | 'forget', requestId: string | null = null) {
@@ -262,11 +323,9 @@ onUnmounted(() => {
         <p>{{ $t('ui.activeWorkspace') }} <code>{{ workspace.workspace_id }}</code></p>
         <p>{{ $t('ui.prProject') }} <a v-if="activePR" :href="projectUrl(activePR.project_id)">{{ activePR.name }}</a>
           <code v-else>{{ workspace.pr_project_id ?? $t('ui.notLinked') }}</code>
-          <span v-if="workspace.pr_sequence_id != null"> · {{ $t('workspace.toolTarget') }} <code>{{ workspace.pr_sequence_id }}</code></span>
         </p>
         <p>{{ $t('ui.aeProject') }} <a v-if="activeAE" :href="aeProjectUrl(activeAE.project_id)">{{ activeAE.project_name }}</a>
           <code v-else>{{ workspace.ae_project_id ?? $t('ui.notLinked') }}</code>
-          <span v-if="workspace.ae_comp_id != null"> · {{ $t('workspace.toolTarget') }} <code>{{ workspace.ae_comp_id }}</code></span>
         </p>
         <small>{{ $t('workspace.createdUpdated', { created: date(workspace.created_at), updated: date(workspace.updated_at) }) }}</small>
       </div>
@@ -306,6 +365,46 @@ onUnmounted(() => {
       </form>
       <p v-if="saveError" role="status">{{ saveError }}</p>
     </template>
+  </section>
+  <section aria-labelledby="preference-heading">
+    <h2 id="preference-heading">{{ $t('preference.heading') }}</h2>
+    <p v-if="preferenceReadError" role="alert">{{ $t('preference.loadError') }}</p>
+    <p v-else-if="preferences === null">{{ $t('ui.loading') }}</p>
+    <div v-else class="current">
+      <p v-if="activePreference">{{ $t('preference.active') }} <code>{{ activePreference.preference_id }}</code></p>
+      <form class="preference-form" @submit.prevent="applyPreference()">
+        <label>{{ $t('preference.heading') }}
+          <select :value="preferenceId" :disabled="preferenceBusy" @change="choosePreference(($event.target as HTMLSelectElement).value)">
+            <option value="">{{ $t('preference.new') }}</option>
+            <option v-for="item in preferences" :key="item.preference_id" :value="item.preference_id">
+              {{ item.preference_id }}{{ item.is_current ? $t('ui.currentSuffix') : '' }}
+            </option>
+          </select>
+        </label>
+        <label>{{ $t('preference.promptPreset') }}
+          <select v-model="promptPresetId" :disabled="preferenceBusy || promptPresets === null">
+            <option v-for="preset in promptPresets ?? []" :key="preset.prompt_preset_id" :value="preset.prompt_preset_id">{{ preset.name }}</option>
+          </select>
+        </label>
+        <small>{{ $t('preference.promptReconnect') }} <a href="#/prompts">{{ $t('preference.managePrompts') }}</a></small>
+        <p v-if="presetReadError" role="alert">{{ $t('preference.promptLoadError') }}</p>
+        <label class="preference-checkbox"><input v-model="allFonts" type="checkbox" :disabled="preferenceBusy" />{{ $t('preference.allFonts') }}</label>
+        <template v-if="!allFonts">
+          <p v-if="fontReadError" role="alert">{{ $t('preference.fontLoadError') }}</p>
+          <p v-else-if="localFonts === null">{{ $t('ui.loading') }}</p>
+          <label>{{ $t('preference.searchFonts') }}<input v-model="fontSearch" type="search" /></label>
+          <small>{{ $t('preference.selectedFonts', { count: selectedFonts.length }) }}</small>
+          <div class="preference-fonts">
+            <label v-for="font in fontOptions" :key="font" class="preference-checkbox"><input v-model="selectedFonts" type="checkbox" :value="font" :disabled="preferenceBusy" />{{ font }}</label>
+          </div>
+        </template>
+        <div class="preference-actions">
+          <button type="submit" :disabled="preferenceBusy">{{ $t(preferenceBusy ? 'ui.saving' : 'ui.updateAndSwitch') }}</button>
+          <button v-if="selectedPreference && !selectedPreference.is_current" type="button" :disabled="preferenceBusy" @click="applyPreference(true)">{{ $t('preference.switch') }}</button>
+        </div>
+      </form>
+      <p v-if="preferenceError" role="alert">{{ preferenceError }}</p>
+    </div>
   </section>
   <section aria-labelledby="download-login-heading">
     <h2 id="download-login-heading">{{ $t('ui.downloadLogin') }}</h2>
@@ -368,6 +467,12 @@ onUnmounted(() => {
 .connection.connected { background: #e5f4ec; color: #176047; }
 .workspace-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-top: 1rem; }
 .workspace-form label { display: grid; gap: 0.3rem; min-width: 0; max-width: 100%; }
+.preference-form { display: grid; gap: 0.65rem; margin-top: 0.8rem; }
+.preference-form > label:not(.preference-checkbox) { display: grid; gap: 0.3rem; max-width: 30rem; }
+.preference-form select, .preference-form input[type='search'] { min-width: 0; font: inherit; padding: 0.35rem; }
+.preference-checkbox { display: flex; align-items: center; gap: 0.4rem; overflow-wrap: anywhere; }
+.preference-fonts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.45rem; max-height: 13rem; overflow: auto; padding: 0.5rem; border: 1px solid #e1e5ea; }
+.preference-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 select, button { font: inherit; }
 .download-login { border: 1px solid #e1e5ea; border-radius: 0.5rem; padding: 0.75rem 1rem; margin-block: 0.5rem; background: #fff; }
 .download-login > span { margin-left: 0.75rem; color: #586578; }

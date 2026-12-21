@@ -9,7 +9,6 @@ from exceptions import AfterEffectsError, PremiereError
 from service.ae.project.observer import observer as ae_observer
 from service.element.download.cookie.youtube import stop_login
 from service.pr.project.observer import observer as pr_observer
-from service.workspace import restore_workspace
 from tools.runtime.operation_log import record_operation
 
 from .instance import backend_instance
@@ -41,9 +40,8 @@ def _sync_startup_effects(name: str) -> None:
 async def lifespan(_: FastAPI):
     """初始化后端。各宿主的启动流程随后按需挂载自己的观察器。"""
     with backend_instance():
+        await asyncio.to_thread(initialize_database)
         async with operation_queue.lifespan(), pr_observer.lifespan(), ae_observer.lifespan():
-            await asyncio.to_thread(initialize_database)
-            await asyncio.to_thread(restore_workspace)
             pr_effects = operation_queue.submit(
                 "pr_read_effects", lambda: _sync_startup_effects("pr_read_effects"), lane="premiere", source="startup",
             )

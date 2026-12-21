@@ -8,6 +8,9 @@ from model.pr_element import (
     PlaceAdjustmentLayerArgs, PlaceAudioArgs, PlaceImageArgs, PlaceSubtitleArgs, PlaceTextArgs, PlaceVideoArgs,
 )
 from service.element.crud import encode_analysis_data
+from service.preference import placement_font
+from service.script.timing import resolve_placement
+from service.workspace import require_workspace_project_id
 from tools.runtime.operation_log import record_project_path
 from utils.file_names import FILE_EXTENSIONS
 
@@ -16,9 +19,17 @@ from ..project import autosave_project, changes_since, registered_project_path, 
 from .layout import layout_rectangle
 
 
-def _place_native(args: PlaceTextArgs | PlaceSubtitleArgs, expected_version: int, action: str) -> dict:
-    from service.workspace import require_workspace_project_id
+def _script_placement[T: (PlaceImageArgs, PlaceVideoArgs, PlaceAudioArgs, PlaceTextArgs, PlaceSubtitleArgs, PlaceAdjustmentLayerArgs)](args: T) -> T:
+    if args.script_item_id is None:
+        return args
+    project_id = require_workspace_project_id(args.project_id)
+    updates = resolve_placement(project_id, args.script_item_id, args.sequence_id, project_type="pr")
+    return args.model_copy(update={"project_id": project_id, **updates})
 
+
+def _place_native(args: PlaceTextArgs | PlaceSubtitleArgs, expected_version: int, action: str) -> dict:
+    args = _script_placement(args)
+    args = args.model_copy(update={"font_family": placement_font(args.text, args.font_family)})
     project_id = require_workspace_project_id(args.project_id)
     path = registered_project_path(project_id)
     record_project_path(path)
@@ -41,6 +52,7 @@ def place_subtitle(args: PlaceSubtitleArgs, *, expected_version: int) -> dict:
 
 def place_adjustment_layer(args: PlaceAdjustmentLayerArgs) -> dict:
     """用 Pymiere 放置原生调整图层，并把素材元数据交给快照同步。"""
+    args = _script_placement(args)
     metadata = {"source": args.source, "analyze": args.analyze, "analysis_data_json": encode_analysis_data(args.analysis_data)}
     target = element_target(args)
     payload = args.model_dump(exclude={"source", "analyze", "analysis_data"})
@@ -52,6 +64,7 @@ def place_adjustment_layer(args: PlaceAdjustmentLayerArgs) -> dict:
 
 def _place_element(args: PlaceImageArgs | PlaceVideoArgs | PlaceAudioArgs, kind: Literal["image", "video", "audio"]) -> dict:
     """校验并放置指定类型的素材，应用属性后自动保存。"""
+    args = _script_placement(args)
     media = Path(args.media_path).resolve()
     if media.suffix.lower() not in FILE_EXTENSIONS[kind] or not media.is_file():
         raise PremiereError("invalid_media", *ELEMENT_FAILURES["invalid_media"])

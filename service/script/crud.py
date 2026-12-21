@@ -3,13 +3,13 @@ from pathlib import Path
 from database.repositories import ae_projects, scripts
 from database.repositories.project_catalog import registered_project_path
 from exceptions import AfterEffectsError, PremiereError
-from model.script import CreateScriptArgs, EditScriptItemArgs, ScriptDraft, ScriptItemPatch
+from model.script import CreateScriptArgs, EditScriptItemArgs, ScriptDraft, ScriptItemDraft, ScriptItemPatch
 from model.workspace import ProjectType
 from service.workspace import require_workspace_project_type
 from tools.runtime.operation_log import record_project_path
 from utils.time import seconds_to_ticks
 
-from .timing import time_chapters
+from .timing import item_duration_ticks, time_chapters
 
 
 def _resolve_project_type(project_id: str) -> ProjectType:
@@ -29,6 +29,16 @@ def create_script(args: CreateScriptArgs) -> dict:
     project_type = _resolve_project_type(args.project_id)
     return scripts.insert_script(args.project_id, args.name, time_chapters(args.chapters, args.timeline_id),
                                  project_type=project_type)
+
+
+def create_project_script(project_id: str, draft: ScriptDraft, *, project_type: ProjectType) -> dict:
+    return scripts.insert_script(project_id, draft.name, time_chapters(draft.chapters, draft.timeline_id),
+                                 project_type=project_type, require_current=False)
+
+
+def append_project_item(project_id: str, chapter_id: str, draft: ScriptItemDraft, *, project_type: ProjectType) -> dict:
+    return scripts.append_script_item(project_id, chapter_id, draft.model_dump(), item_duration_ticks(draft),
+                                      project_type=project_type)
 
 
 def list_scripts(project_id: str, *, project_type: ProjectType = "pr") -> list[dict]:

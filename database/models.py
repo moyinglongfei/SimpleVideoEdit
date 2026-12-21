@@ -309,6 +309,32 @@ WORKSPACES_CURRENT_INDEX = """
     CREATE UNIQUE INDEX IF NOT EXISTS workspaces_single_current
     ON workspaces (is_current) WHERE is_current = 1
 """
+CREATE_PROMPT_ENTRIES = """
+    CREATE TABLE IF NOT EXISTS prompt_entries (
+        prompt_id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        content TEXT NOT NULL
+    )
+"""
+CREATE_PROMPT_PRESETS = """
+    CREATE TABLE IF NOT EXISTS prompt_presets (
+        prompt_preset_id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        prompt_ids_json TEXT NOT NULL CHECK (json_type(prompt_ids_json) = 'array')
+    )
+"""
+CREATE_PREFERENCES = """
+    CREATE TABLE IF NOT EXISTS preferences (
+        preference_id TEXT PRIMARY KEY NOT NULL,
+        allowed_fonts_json TEXT CHECK (allowed_fonts_json IS NULL OR json_type(allowed_fonts_json) = 'array'),
+        prompt_preset_id TEXT NOT NULL DEFAULT 'default' REFERENCES prompt_presets(prompt_preset_id),
+        is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
+    )
+"""
+PREFERENCES_CURRENT_INDEX = """
+    CREATE UNIQUE INDEX IF NOT EXISTS preferences_single_current
+    ON preferences (is_current) WHERE is_current = 1
+"""
 CREATE_PR_EFFECTS = """
     CREATE TABLE IF NOT EXISTS pr_effect (
         category TEXT NOT NULL CHECK (category IN ('video_effect', 'video_transition')),

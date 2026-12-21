@@ -162,7 +162,8 @@ def prepare_placement(path: Path, project_id: str, args: PlaceTextArgs | PlaceSu
             sequence = _sequence(project, args.sequence_id)
             frame = sequence.timebase
             start = seconds_to_frame_ticks(args.placement_seconds, frame)
-            duration = seconds_to_frame_ticks(args.duration_seconds, frame)
+            duration = (max(frame, seconds_to_frame_ticks(args.placement_seconds + args.duration_seconds, frame) - start)
+                        if args.script_item_id is not None else seconds_to_frame_ticks(args.duration_seconds, frame))
             if duration < frame:
                 raise PremiereError("invalid_time", 422, "对齐后时长须至少一帧。")
             if start + duration > 2**63 - 1:

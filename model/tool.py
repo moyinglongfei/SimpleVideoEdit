@@ -25,7 +25,7 @@ class BatchCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict, description="原工具参数。可用 {\"$ref\": \"0.clip_id\"} 引用前一步结果。")
 
 
-# `batch_adjust` 工具的参数，按顺序提交一组 PR 工具调用。
+# `batch_adjust` 工具的参数，按顺序提交一组同宿主工具调用。
 class BatchToolArgs(ProjectArgs):
     sequence_id: str | None = Field(default=None, pattern=r"\S", description="供支持可选序列 ID 的工具使用的初始序列。")
     calls: list[BatchCall] = Field(min_length=1, description="按顺序执行的工具调用。第一项失败后停止。")
@@ -95,6 +95,7 @@ class BatchResult(TypedDict):
     failed_index: NotRequired[int]
     mutation_error: NotRequired[str]
     project_id: NotRequired[str]
+    project_path: NotRequired[str]
     edit_version: NotRequired[int]
     project_changes: NotRequired[list[ProjectRevision]]
     active_sequence_id: NotRequired[str]

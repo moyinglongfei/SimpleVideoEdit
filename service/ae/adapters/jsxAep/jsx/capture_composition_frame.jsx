@@ -27,13 +27,14 @@ return projectOperation(function () {
         return selected;
     }
 
-    var project = currentProject(args.project_path), comp = project.activeItem;
-    if (!(comp instanceof CompItem)) failProject("ae_no_active_composition");
-    if (args.comp_id != null && args.comp_id !== comp.id) failProject("ae_composition_mismatch");
+    var project = currentProject(args.project_path), comp = targetComposition(project, args.comp_id);
     var queue = project.renderQueue;
     if (queue.rendering) failProject("ae_render_queue_busy");
+    var resolution = {full: "Full", half: "Half", quarter: "Quarter"}[args.resolution || "half"];
+    if (!resolution) failProject("ae_frame_resolution_unavailable");
 
-    var frames = [], originalItems = [], addedItems = [], failure = null, restored = true;
+    var frames = [], originalItems = [], addedItems = [], failure = null;
+    var nativeResolutionApplied = true;
     var frameStep = comp.frameDuration;
     for (var i = 0; i < args.requests.length; i++) {
         var requested = args.requests[i].time_seconds;
@@ -48,17 +49,18 @@ return projectOperation(function () {
 
     app.beginSuppressDialogs();
     try {
-        for (var k = 1; k <= queue.numItems; k++) {
-            var existing = queue.item(k);
-            if (existing.render) {
-                originalItems.push(existing);
-                existing.render = false;
-            }
-        }
+        suspendRenderQueue(queue, originalItems);
         var template = null;
         for (var index = 0; index < frames.length; index++) {
             var item = queue.items.add(comp);
-            addedItems.push(item);
+            addedItems.push(queue.numItems);
+            try {
+                item.setSetting("Resolution", resolution);
+                var actualResolution = item.getSetting("Resolution-str");
+                if (String(actualResolution).toLowerCase() !== resolution.toLowerCase()) nativeResolutionApplied = false;
+            } catch (error) {
+                nativeResolutionApplied = false;
+            }
             if (!template) template = chooseStillTemplate(item);
             if (!template) failProject("ae_frame_still_template_missing");
             item.outputModule(1).applyTemplate(template.name);
@@ -73,23 +75,18 @@ return projectOperation(function () {
         }
         queue.render();
         for (var n = 0; n < addedItems.length; n++) {
-            if (addedItems[n].status !== RQItemStatus.DONE) {
-                return {failure: "ae_frame_export_failed", details: {frame_index: n + 1}};
-            }
+            if (queue.item(addedItems[n]).status !== RQItemStatus.DONE)
+                failProject("ae_frame_export_failed", {frame_index: n + 1, render_status: String(queue.item(addedItems[n]).status)});
         }
     } catch (error) {
         failure = error;
     } finally {
-        for (var a = addedItems.length - 1; a >= 0; a--) {
-            try { addedItems[a].remove(); } catch (removeError) { restored = false; }
-        }
-        for (var b = 0; b < originalItems.length; b++) {
-            try { originalItems[b].render = true; } catch (restoreError) { restored = false; }
-        }
-        app.endSuppressDialogs(false);
-        if (!restored) failProject("ae_render_queue_restore_failed");
+        try { restoreRenderQueue(queue, originalItems, addedItems, failure); }
+        finally { app.endSuppressDialogs(false); }
     }
     if (failure) throw failure;
     return {project_path: project.file ? String(project.file.fsName) : null, comp_id: comp.id,
+        resolution: args.resolution || "half", composition_width: comp.width, composition_height: comp.height,
+        native_resolution_applied: nativeResolutionApplied,
         render_format: template.extension, render_template: template.name, frames: frames};
 });

@@ -1,9 +1,3 @@
-function targetComposition(project, compId) {
-    var comp = project.itemByID(compId);
-    if (!(comp instanceof CompItem)) failProject("ae_composition_not_found");
-    return comp;
-}
-
 function findLayer(comp, layerIdValue) {
     for (var i = 1; i <= comp.numLayers; i++) {
         var layer = comp.layer(i);
@@ -62,7 +56,13 @@ function applyPlacement(layer, args, end, sourceStart) {
     if (args.layer_name) layer.name = args.layer_name;
     layer.startTime = args.placement_seconds - sourceStart;
     setLayerRange(layer, args.placement_seconds, end);
-    var writes = transformWrites(layer, args.transform);
+    var edits = args.transform || {};
+    if (args.layout_position) {
+        var position = layer.property("ADBE Transform Group").property("ADBE Position").value;
+        var is3D = layer instanceof CameraLayer || layer instanceof LightLayer || (isAVLayer(layer) && layer.threeDLayer);
+        edits.position = is3D ? args.layout_position.concat([position[2]]) : args.layout_position;
+    }
+    var writes = transformWrites(layer, edits);
     for (var i = 0; i < writes.length; i++) writes[i].property.setValue(writes[i].value);
     if (layerId(layer) === null) failProject("ae_layer_id_unavailable");
 }
@@ -100,5 +100,8 @@ function transformWrites(layer, edits, dimensions) {
 
 function saveLayerResult(project, comp, result) {
     result.comp_id = comp.id;
-    return autoSaveAep(project, result);
+    var detailed = [comp.id];
+    if (result.moved && result.source_comp_id !== comp.id) detailed.push(result.source_comp_id);
+    if (result.precomposition_id != null) detailed.push(result.precomposition_id);
+    return autoSaveAep(project, result, detailed);
 }

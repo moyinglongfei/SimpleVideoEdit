@@ -1,11 +1,13 @@
 from database.connection import DatabaseError
 from database.repositories.layers import get_composition_layers
 from exceptions import AfterEffectsError
-from model.layer import CopyLayerArgs, EditPathArgs, LayerArgs, MoveLayerArgs, ReadLayerArgs, UpdateLayerArgs
+from model.layer import CopyLayerArgs, EditPathArgs, LayerArgs, MoveLayerArgs, PlaceLayerArgs, ReadLayerArgs, UpdateLayerArgs
 from model.ae_project import SwitchCompositionArgs
+from service.script.layout import ae_layout_position
+from service.script.timing import resolve_placement
 
 from ..adapters.jsxAep.connection import read_script
-from ..project.crud import _call, _confirm_project, _error, _save_snapshot, _target_path
+from ..project.crud import _call, _confirm_project, _error, _save_snapshot, _target_path, deferred_edit, workspace_project_args
 
 
 _LAYER_JSX = read_script("layer_edit_common.jsx")
@@ -26,11 +28,23 @@ def _layer_details(comp_id: int, layers: list[dict], layer_id: int | None) -> di
 def _run_layer_operation(
     script: str, args: SwitchCompositionArgs, values: dict, *, mutating: bool = True, shared_script: str = "",
 ) -> dict:
+    if isinstance(args, PlaceLayerArgs) and (args.script_item_id is not None or args.layout is not None):
+        args = workspace_project_args(args)
+        assert args.project_id is not None
+        if args.script_item_id is not None:
+            values = {**values, **resolve_placement(args.project_id, args.script_item_id, args.comp_id, project_type="ae")}
+        if args.layout is not None:
+            values = {**values, "layout_position": ae_layout_position(args.layout, args.project_id, args.comp_id)}
     path = _target_path(args)
     result = _call(script, {**values, "comp_id": args.comp_id, "project_path": str(path) if path else None},
                    timeout=30, shared_script="\n".join((_LAYER_JSX, shared_script)))
     snapshot = result.pop("snapshot", None)
     comp_id = values.get("target_comp_id") or args.comp_id
+    if mutating and deferred_edit.get() and result.get("deferred") is True:
+        _confirm_project(result, path)
+        if result.get("comp_id") != comp_id or type(result.get("layer_id")) is not int:
+            raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未确认图层编辑结果。")
+        return result
     if (not isinstance(snapshot, dict) or result.get("comp_id") != comp_id
             or (mutating and type(result.get("layer_id")) is not int)):
         raise AfterEffectsError("ae_result_invalid", 502, "After Effects 未返回完整的图层状态。")

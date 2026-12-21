@@ -86,6 +86,179 @@ export interface paths {
         patch: operations["bind_workspace_project_api_workspaces__workspace_id__patch"];
         trace?: never;
     };
+    "/api/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Preferences */
+        get: operations["list_preferences_api_preferences_get"];
+        put?: never;
+        /** Create Preference */
+        post: operations["create_preference_api_preferences_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Preference */
+        get: operations["current_preference_api_preferences_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/current/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Instructions */
+        get: operations["current_instructions_api_preferences_current_instructions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Prompts */
+        get: operations["list_prompts_api_preferences_prompts_get"];
+        put?: never;
+        /** Create Prompt */
+        post: operations["create_prompt_api_preferences_prompts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/prompt-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Prompt Presets */
+        get: operations["list_prompt_presets_api_preferences_prompt_presets_get"];
+        put?: never;
+        /** Create Prompt Preset */
+        post: operations["create_prompt_preset_api_preferences_prompt_presets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/prompts/{prompt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Prompt */
+        put: operations["update_prompt_api_preferences_prompts__prompt_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/prompt-presets/{preset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Prompt Preset */
+        put: operations["update_prompt_preset_api_preferences_prompt_presets__preset_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/fonts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local Fonts */
+        get: operations["local_fonts_api_preferences_fonts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/{preference_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Preference */
+        put: operations["update_preference_api_preferences__preference_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/{preference_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate Preference */
+        post: operations["activate_preference_api_preferences__preference_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/download-login": {
         parameters: {
             query?: never;
@@ -223,6 +396,40 @@ export interface paths {
         head?: never;
         /** Patch Script Item */
         patch: operations["patch_script_item_api_scripts__project_type___project_id__items__script_item_id__patch"];
+        trace?: never;
+    };
+    "/api/scripts/{project_type}/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Script */
+        post: operations["create_script_api_scripts__project_type___project_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scripts/{project_type}/{project_id}/chapters/{chapter_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Script Item */
+        post: operations["add_script_item_api_scripts__project_type___project_id__chapters__chapter_id__items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout": {
@@ -650,6 +857,8 @@ export interface components {
             mutation_error?: string;
             /** Project Id */
             project_id?: string;
+            /** Project Path */
+            project_path?: string;
             /** Edit Version */
             edit_version?: number;
             /** Project Changes */
@@ -740,6 +949,19 @@ export interface components {
         Body_restore_script_item_layout_api_scripts__project_type___project_id__items__script_item_id__layout__action__post: {
             /** Revision */
             revision: string;
+        };
+        /** ChapterDraft */
+        ChapterDraft: {
+            /**
+             * Name
+             * @description 章节名称。
+             */
+            name: string;
+            /**
+             * Items
+             * @description 按时间顺序列出本章条目。停顿和留白写成独立的间隔条目。
+             */
+            items: components["schemas"]["ScriptItemDraft"][];
         };
         /** Clip */
         Clip: {
@@ -1160,6 +1382,22 @@ export interface components {
             font_size: number;
             /** Fill Color */
             fill_color: number[] | null;
+            /** Tracking */
+            tracking?: number | null;
+            /** Leading */
+            leading?: number | null;
+            /** Baseline Shift */
+            baseline_shift?: number | null;
+            /** Justification */
+            justification?: ("left" | "center" | "right") | null;
+            /** Apply Stroke */
+            apply_stroke?: boolean | null;
+            /** Stroke Color */
+            stroke_color?: number[] | null;
+            /** Stroke Width */
+            stroke_width?: number | null;
+            /** Stroke Over Fill */
+            stroke_over_fill?: boolean | null;
         };
         /** LayoutRegion */
         LayoutRegion: {
@@ -1251,6 +1489,30 @@ export interface components {
             started_at: string | null;
             /** Position */
             position: number;
+        };
+        /** Preference */
+        Preference: {
+            /** Preference Id */
+            preference_id: string;
+            /** Allowed Fonts */
+            allowed_fonts: string[] | null;
+            /** Prompt Preset Id */
+            prompt_preset_id: string;
+            /** Is Current */
+            is_current: boolean;
+        };
+        /** PreferenceDraft */
+        PreferenceDraft: {
+            /**
+             * Allowed Fonts
+             * @description 允许使用的字体 PostScript 名称。null 表示所有本机字体，空数组表示不允许任何字体。
+             */
+            allowed_fonts: string[] | null;
+            /**
+             * Prompt Preset Id
+             * @description MCP 连接使用的提示词预设 ID，创建时省略采用默认预设，更新时省略沿用原有预设。
+             */
+            prompt_preset_id?: string | null;
         };
         /** PremiereDetails */
         PremiereDetails: {
@@ -1444,6 +1706,50 @@ export interface components {
             /** Changes */
             changes: components["schemas"]["FieldChange"][];
         };
+        /** PromptEntry */
+        PromptEntry: {
+            /** Prompt Id */
+            prompt_id: string;
+            /** Name */
+            name: string;
+            /** Content */
+            content: string;
+        };
+        /** PromptEntryDraft */
+        PromptEntryDraft: {
+            /** Name */
+            name: string;
+            /** Content */
+            content: string;
+        };
+        /** PromptInstructions */
+        PromptInstructions: {
+            /** Preference Id */
+            preference_id: string;
+            /** Prompt Preset Id */
+            prompt_preset_id: string;
+            /** Instructions */
+            instructions: string;
+        };
+        /** PromptPreset */
+        PromptPreset: {
+            /** Prompt Preset Id */
+            prompt_preset_id: string;
+            /** Name */
+            name: string;
+            /** Prompt Ids */
+            prompt_ids: string[];
+        };
+        /** PromptPresetDraft */
+        PromptPresetDraft: {
+            /** Name */
+            name: string;
+            /**
+             * Prompt Ids
+             * @description 按拼接顺序引用提示词条目 ID。
+             */
+            prompt_ids: string[];
+        };
         /** PropertySnapshot */
         PropertySnapshot: {
             value: components["schemas"]["JsonValue"];
@@ -1540,6 +1846,24 @@ export interface components {
             /** Items */
             items: components["schemas"]["ScriptItem"][];
         };
+        /** ScriptDraft */
+        ScriptDraft: {
+            /**
+             * Name
+             * @description 脚本名称。
+             */
+            name: string;
+            /**
+             * Timeline Id
+             * @description 本次创建采用的默认 PR 序列 ID 或 AE 合成 ID，各条目可单独指定。
+             */
+            timeline_id?: string | number | null;
+            /**
+             * Chapters
+             * @description 按时间顺序列出章节。所有条目的时间从 0 秒累加，进入下一章时继续累加。
+             */
+            chapters: components["schemas"]["ChapterDraft"][];
+        };
         /** ScriptItem */
         ScriptItem: {
             /** Script Item Id */
@@ -1574,6 +1898,34 @@ export interface components {
             planned_audio_element_ids: string[];
             /** Planned Other Element Ids */
             planned_other_element_ids: string[];
+        };
+        /** ScriptItemDraft */
+        ScriptItemDraft: {
+            /**
+             * Text
+             * @description 本段要展示的文字或制作说明。间隔也要写明用途。
+             */
+            text: string;
+            /**
+             * Type
+             * @description 自定义条目类型，例如展示图片、展示视频、间隔或快速字幕。
+             */
+            type: string;
+            /**
+             * Duration Seconds
+             * @description 持续秒数，例如 2.5。快速字幕可省略，由程序计算。其他类型（包括间隔）必须明确给出。
+             */
+            duration_seconds?: number | null;
+            /**
+             * Timeline Id
+             * @description 此条目的 PR 序列 ID 或 AE 合成 ID。省略时使用脚本默认值或根据布局、工程时间轴推断。
+             */
+            timeline_id?: string | number | null;
+            /**
+             * Scene Layout Id
+             * @description 该条目关联的画面布局 ID。
+             */
+            scene_layout_id?: string | null;
         };
         /** ScriptItemLayout */
         ScriptItemLayout: {
@@ -1992,6 +2344,415 @@ export interface operations {
             };
         };
     };
+    list_preferences_api_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"][];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_preference_api_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    current_preference_api_preferences_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    current_instructions_api_preferences_current_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptInstructions"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_prompts_api_preferences_prompts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptEntry"][];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_prompt_api_preferences_prompts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptEntryDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptEntry"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    list_prompt_presets_api_preferences_prompt_presets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptPreset"][];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_prompt_preset_api_preferences_prompt_presets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptPresetDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptPreset"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_prompt_api_preferences_prompts__prompt_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                prompt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptEntryDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptEntry"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_prompt_preset_api_preferences_prompt_presets__preset_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptPresetDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptPreset"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    local_fonts_api_preferences_fonts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    update_preference_api_preferences__preference_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    activate_preference_api_preferences__preference_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preference_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     download_login_requests_api_download_login_get: {
         parameters: {
             query?: never;
@@ -2315,6 +3076,79 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditedScript"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    create_script_api_scripts__project_type___project_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_type: "pr" | "ae";
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScriptDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Script"];
+                };
+            };
+            /** @description 接口主动返回的 HTTP 错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    add_script_item_api_scripts__project_type___project_id__chapters__chapter_id__items_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_type: "pr" | "ae";
+                project_id: string;
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScriptItemDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

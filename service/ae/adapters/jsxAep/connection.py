@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 from urllib.parse import unquote
 
@@ -31,6 +32,8 @@ def _request(method: str, timeout: float, *, payload: dict | None = None) -> str
     except httpx.RequestError as error:
         raise AfterEffectsError("ae_bridge_unavailable", 503, "无法连接 After Effects 桥接。请确认已安装 AE Link，并在安装后重启 AE。") from error
     except httpx.HTTPStatusError as error:
+        if error.response.status_code == 409 and error.response.text.strip() == "AfterEffects is busy":
+            raise AfterEffectsError("ae_bridge_busy", 409, "AE 仍在处理上一条 JSX，请等它完成后再操作。") from error
         raise AfterEffectsError("ae_bridge_rejected", 502, "After Effects 桥接拒绝了请求。",
                                 details={"bridge_status": error.response.status_code}) from error
     except UnicodeDecodeError as error:
@@ -54,7 +57,15 @@ def _send_script(script: str, timeout: float) -> str:
         "        + '|' + String(aeBridgeError.line || 0);\n"
         "}"
     )
-    response = _request("POST", timeout, payload={"to_eval": wrapped})
+    deadline = monotonic() + 120
+    while True:
+        try:
+            response = _request("POST", timeout, payload={"to_eval": wrapped})
+            break
+        except AfterEffectsError as error:
+            if error.code != "ae_bridge_busy" or monotonic() >= deadline:
+                raise
+            sleep(0.5)
     if response.strip() == "EvalScript error.":
         raise AfterEffectsError("ae_script_failed", 502, "After Effects 无法执行 JSX。")
     if response.startswith(_SCRIPT_ERROR):

@@ -7,8 +7,9 @@ type Host = paths['/api/scripts/{project_type}/{project_id}/items/{script_item_i
 
 const apiBase = '/api'
 const youtubeLoginPath = '/youtube-login'
+const projectScriptPath = (host: Host, projectId: string) => `/scripts/${host}/${encodeURIComponent(projectId)}`
 const scriptItemPath = (host: Host, projectId: string, itemId: string) =>
-  `/scripts/${host}/${encodeURIComponent(projectId)}/items/${encodeURIComponent(itemId)}`
+  `${projectScriptPath(host, projectId)}/items/${encodeURIComponent(itemId)}`
 
 export interface RequestOptions extends RequestInit {
   query?: Record<string, string | number | null | undefined>
@@ -49,6 +50,6 @@ export function useApi({ signal }: { signal?: AbortSignal } = {}) {
 
   return {
     ...readApi(request, { apiBase, scriptItemPath, youtubeLoginPath }),
-    ...writeApi(request, { scriptItemPath, youtubeLoginPath }),
+    ...writeApi(request, { projectScriptPath, scriptItemPath, youtubeLoginPath }),
   }
 }

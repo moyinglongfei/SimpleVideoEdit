@@ -8,8 +8,6 @@ from .crud import (
     read_workspace,
     require_workspace_project_id,
     require_workspace_project_type,
-    restore_workspace,
-    set_current_target,
     update_workspace_projects,
 )
 
@@ -23,7 +21,5 @@ __all__ = [
     "read_workspace",
     "require_workspace_project_id",
     "require_workspace_project_type",
-    "restore_workspace",
-    "set_current_target",
     "update_workspace_projects",
 ]

@@ -2,7 +2,7 @@ return projectOperation(function () {
     var project = currentProject(args.project_path), comp = targetComposition(project, args.comp_id);
     if (args.operation === "read") {
         if (args.layer_id != null) targetLayer(comp, args.layer_id);
-        return {comp_id: comp.id, layer_id: args.layer_id, snapshot: projectState(project)};
+        return {comp_id: comp.id, layer_id: args.layer_id, snapshot: projectState(project, [comp.id])};
     }
     requireLayerEditing(project);
     var layer = targetLayer(comp, args.layer_id), result = {layer_id: args.layer_id};

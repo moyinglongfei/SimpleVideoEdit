@@ -3,7 +3,7 @@ from typing import Annotated, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .ae_project import CompId
-from .layout import SceneLayoutView
+from .layout import LayoutIdReference, LayoutReference, SceneLayoutView
 from .pr_project import ProjectArgs
 from .workspace import ProjectType
 
@@ -11,6 +11,21 @@ from .workspace import ProjectType
 
 RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 TimelineId = RequiredText | CompId
+
+
+class ScriptPlacementArgs(BaseModel):
+    script_item_id: RequiredText | None = Field(
+        default=None, description="脚本条目 ID。传入时按条目的放置起点和持续时长调用，覆盖 placement_seconds 和 duration_seconds。",
+    )
+
+    @model_validator(mode="after")
+    def resolve_layout_reference(self) -> "ScriptPlacementArgs":
+        layout = getattr(self, "layout", None)
+        if isinstance(layout, LayoutIdReference):
+            if self.script_item_id is None:
+                raise ValueError("仅指定 layout_id 时，请提供顶层 script_item_id。")
+            self.layout = LayoutReference(script_item_id=self.script_item_id, layout_id=layout.layout_id)
+        return self
 
 
 # 创建脚本时提交的单个条目，描述内容、时长和可选的布局引用。

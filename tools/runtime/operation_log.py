@@ -20,9 +20,10 @@ LOGGED_ARGUMENTS = {
     "property", "keyframes",
     "track_type", "effect_name", "component_index", "parameter_index", "component_match_name", "parameter_name",
     "target_track", "left_clip_id", "right_clip_id", "duration_frames", "cut_frame", "cut_seconds", "keep", "speed",
-    "kind", "start_frame", "end_frame", "video_resolution", "image_max_dimension", "image_quality", "analyze_audio", "request_id",
+    "kind", "start_frame", "end_frame", "region", "resolution", "video_resolution", "image_max_dimension", "image_quality", "analyze_audio", "request_id",
     "source_comp_id", "target_comp_id", "target_index", "layer_ids", "parent_layer_id",
     "property_path", "ease", "effect_index", "match_name", "preset_path", "output_path", "export_range", "replace_existing",
+    "render_template", "output_template", "render_settings", "output_settings",
 }
 _LAYER_EDIT_ARGUMENTS = {
     "name", "index", "in_point_seconds", "out_point_seconds", "start_time_seconds", "stretch_percent",
@@ -56,6 +57,8 @@ def record_project_path(project_path: Path) -> None:
 
 def log_tool_arguments(operation: Operation, inputs: BaseModel, expected_version: int | None) -> None:
     operation.arguments = inputs.model_dump(include=LOGGED_ARGUMENTS, exclude_none=True, mode="json")
+    if operation.action == "track_video":
+        operation.arguments.update(inputs.model_dump(include={"media_path", "bidirectional", "max_missing_frames", "fit_curves", "tracking_method", "analyze_visibility", "visibility_region"}, mode="json", exclude_none=True))
     if operation.action == "update_layer":
         operation.arguments.update(inputs.model_dump(include=_LAYER_EDIT_ARGUMENTS, exclude_unset=True, mode="json"))
     if expected_version is not None:
@@ -88,6 +91,10 @@ def log_tool_result(operation: Operation, result: dict) -> None:
             operation.arguments["download_status"] = result["status"]
     if result.get("project_id") is not None:
         operation.arguments.setdefault("project_id", result["project_id"])
+    if operation.action == "ae_export_composition":
+        for field in ("output_template", "failed_attempts"):
+            if field in result:
+                operation.arguments[field] = result[field]
     if result.get("element_id") is not None:
         operation.arguments.setdefault("element_id", result["element_id"])
     if result.get("layer_id") is not None:

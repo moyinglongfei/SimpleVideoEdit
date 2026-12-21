@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from .layer import Finite, NonnegativeSeconds, PlaceLayerArgs
+from .layer import Finite, NonnegativeSeconds, Opacity, PathPoint, PlaceLayerArgs
 from .ae_project import AfterEffectsAppArgs
 
 # 输入模型
@@ -39,7 +39,25 @@ class TextElementArgs(AfterEffectsAppArgs):
     text: str = Field(min_length=1)
     font: str | None = Field(default=None, pattern=r"\S", description="字体 PostScript 名称。")
     font_size: float = Field(default=72, ge=0.1, le=1296, allow_inf_nan=False)
-    fill_color: RGB = [1.0, 1.0, 1.0]
+    fill_color: RGB | None = [1.0, 1.0, 1.0]
+    tracking: Finite | None = Field(default=None, description="AE 字距，单位为千分之一 em。")
+    leading: Size | None = Field(default=None, description="手动行距，单位为像素。省略使用自动行距。")
+    baseline_shift: Finite | None = None
+    justification: Literal["left", "center", "right"] | None = None
+    stroke_color: RGB | None = None
+    stroke_width: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)] | None = None
+    stroke_over_fill: bool | None = None
+
+
+class ShapeRepeaterArgs(AfterEffectsAppArgs):
+    copies: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)] = 3
+    offset: Finite = 0
+    anchor_point: PathPoint | None = None
+    position: PathPoint | None = None
+    scale_percent: PathPoint | None = None
+    rotation_degrees: Finite | None = None
+    start_opacity_percent: Opacity | None = None
+    end_opacity_percent: Opacity | None = None
 
 
 # `place_element` 的形状分支，描述几何尺寸、填充和矩形圆角。
@@ -48,7 +66,11 @@ class ShapeElementArgs(AfterEffectsAppArgs):
     shape: Literal["rectangle", "ellipse", "triangle"] = "rectangle"
     width: Size = 300
     height: Size = 200
-    fill_color: RGB = [1.0, 1.0, 1.0]
+    fill_color: RGB | None = [1.0, 1.0, 1.0]
+    stroke_color: RGB | None = None
+    stroke_width: Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)] | None = None
+    stroke_opacity_percent: Opacity = 100
+    repeater: ShapeRepeaterArgs | None = None
     roundness: Annotated[float, Field(ge=0, le=15000, allow_inf_nan=False)] = 0
 
     @model_validator(mode="after")

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from contextvars import Context
 
 from database.connection import DatabaseError
+from database.repositories.workspaces import sync_host_timeline
 from exceptions import AfterEffectsError, PremiereError
 from model.workspace import HostConnection, HostTimeline
 
@@ -13,13 +14,14 @@ from .resource_events import notify_resources
 
 
 class HostObserver:
-    def __init__(self, name: str, lane: Lane, sample: Callable[[int, tuple | None, float], tuple[tuple | None, float | None]],
+    def __init__(self, name: str, lane: Lane, sample: Callable[[int, tuple | None, float], tuple[tuple | None, float, float | None]],
                  detect_pid: Callable[[], int | None]):
         self.name = name
         self.lane = lane
         self.sample = sample
         self.detect_pid = detect_pid
         self.timeline: HostTimeline | None = None
+        self._timeline_lock = asyncio.Lock()
         self.bridge_ready: bool | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.pid: int | None = None
@@ -49,6 +51,8 @@ class HostObserver:
                     pid = None
                 if self.pid is None:
                     self._set_pid(pid)
+                if self.pid is None:
+                    await self._sync_workspace_timeline()
             await asyncio.sleep(4)
 
     def report_state(self, pid: int, timeline: HostTimeline | None, *, bridge_ready: bool) -> None:
@@ -62,6 +66,14 @@ class HostObserver:
 
     def status(self) -> HostConnection:
         return {"running": self.pid is not None, "bridge_ready": self.bridge_ready}
+
+    async def _sync_workspace_timeline(self) -> None:
+        async with self._timeline_lock:
+            host = "pr" if self.lane == "premiere" else "ae"
+            try:
+                await asyncio.to_thread(sync_host_timeline, host, self.timeline)
+            except (OSError, DatabaseError):
+                logging.getLogger(__name__).debug("工作间活动目标同步暂时不可用：%s", self.name, exc_info=True)
 
     def set_pid(self, pid: int | None) -> None:
         if (loop := self.loop) is not None:
@@ -87,7 +99,7 @@ class HostObserver:
         try:
             while not stop.is_set():
                 interval = 0.8
-                if operation_queue.idle(self.lane):
+                if self.lane == "after_effects" or operation_queue.idle(self.lane):
                     try:
                         job = operation_queue.submit(
                             self.name, lambda: self.sample(pid, previous, scanned) if not stop.is_set() else (None, 0, None),
@@ -96,6 +108,8 @@ class HostObserver:
                         previous, scanned, interval = await job.wait()
                     except (PremiereError, AfterEffectsError, OSError, DatabaseError):
                         logging.getLogger(__name__).debug("工程观察暂时不可用：%s", self.name, exc_info=True)
+                    if not stop.is_set() and interval is not None:
+                        await self._sync_workspace_timeline()
                 if interval is None:
                     return
                 with suppress(TimeoutError):
@@ -104,3 +118,4 @@ class HostObserver:
             if self.stop_event is stop:
                 self._set_pid(None)
                 self.stop_event = None
+                await self._sync_workspace_timeline()

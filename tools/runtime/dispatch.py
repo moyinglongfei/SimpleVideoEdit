@@ -34,13 +34,14 @@ from service.pr.project.batch import BatchEditRun
 
 from ..common import (
     create_script, edit_script_item, edit_script_item_layout, get_queue_status, list_operations,
-    read_script_item_layout, read_workspace,
+    read_preference, read_prompt, read_script_item_layout, read_workspace, track_video,
 )
 from ..ae import add_effect as add_effect
 from ..ae import add_keyframes as ae_add_keyframes
 from ..ae import apply_animation_preset as apply_animation_preset
 from ..ae import apply_puppet_pins as apply_puppet_pins
 from ..ae import capture_frame as ae_capture_frame
+from ..ae import export_composition as ae_export_composition
 from ..ae import close_project as ae_close_project
 from ..ae import copy_layer as copy_layer
 from ..ae import create_composition as create_composition
@@ -93,7 +94,7 @@ PR_TOOLS = {
 AE_TOOLS = {tool.NAME: tool for tool in (
     ae_start_app, ae_quit_app, ae_open_project, ae_close_project, ae_create_project,
     ae_read_project, list_projects, update_project, ae_save_project, delete_project,
-    create_composition, switch_composition, ae_capture_frame, place_precomposition, precompose_layers,
+    create_composition, switch_composition, ae_capture_frame, ae_export_composition, place_precomposition, precompose_layers,
     place_element, place_mask, edit_path, read_layer, update_layer, copy_layer, move_layer, delete_layer,
     ae_read_effects, ae_read_effect_parameters, add_effect, update_effect, delete_effect,
     read_animation_presets, apply_animation_preset, apply_puppet_pins,
@@ -101,7 +102,7 @@ AE_TOOLS = {tool.NAME: tool for tool in (
 )}
 COMMON_TOOLS = {tool.NAME: tool for tool in (
     create_script, edit_script_item,
-    read_script_item_layout, edit_script_item_layout, get_queue_status, read_workspace, list_operations,
+    read_script_item_layout, edit_script_item_layout, get_queue_status, read_workspace, read_preference, read_prompt, list_operations, track_video,
 )}
 PR_BATCH_TOOLS = PR_TOOLS | {tool.NAME: tool for tool in (create_script, edit_script_item, get_queue_status)}
 TOOLS = PR_TOOLS | AE_TOOLS | COMMON_TOOLS
@@ -110,6 +111,7 @@ AE_PROJECT_EDITS = frozenset(tool.NAME for tool in (
     place_element, place_mask, edit_path, update_layer, copy_layer, move_layer, delete_layer,
     add_effect, update_effect, delete_effect, apply_animation_preset, apply_puppet_pins, ae_add_keyframes,
 ))
+AE_BATCH_TOOLS = {name: AE_TOOLS[name] for name in AE_PROJECT_EDITS - {update_project.NAME, ae_save_project.NAME}}
 _LOCAL_TOOLS = set(COMMON_TOOLS) | {
     analyze_audio.NAME, analyze_media.NAME, download_media.NAME, list_projects.NAME, register_element.NAME,
 }
@@ -125,9 +127,17 @@ def batch_needs_initial_version(arguments: dict) -> bool:
     return needs_initial_version(arguments.get("calls"), {name: tool.INPUT_MODEL for name, tool in PR_BATCH_TOOLS.items()})
 
 
+def batch_uses_ae(arguments: dict) -> bool:
+    calls = arguments.get("calls")
+    return isinstance(calls, list) and any(isinstance(call, dict) and isinstance(call.get("name"), str)
+                                           and call["name"] in AE_TOOLS for call in calls)
+
+
 def tool_uses_premiere(name: str, arguments: dict) -> bool:
     """纯本地的批量工具也走本地执行通道。"""
     if name == batch_adjust.NAME:
+        if batch_uses_ae(arguments):
+            return False
         calls = arguments.get("calls")
         return isinstance(calls, list) and any(
             isinstance(call, dict) and isinstance(call.get("name"), str)
@@ -137,6 +147,8 @@ def tool_uses_premiere(name: str, arguments: dict) -> bool:
 
 
 def tool_lane(name: str, arguments: dict) -> Lane:
+    if name == batch_adjust.NAME and batch_uses_ae(arguments):
+        return "after_effects"
     if name in _LOCAL_TOOLS:
         return "local"
     if name in {read_layer.NAME, ae_read_effects.NAME} and arguments.get("cached") is True:

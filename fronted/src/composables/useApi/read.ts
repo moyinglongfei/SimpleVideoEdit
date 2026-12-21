@@ -17,6 +17,10 @@ export function readApi(request: Request, { apiBase, scriptItemPath, youtubeLogi
     getWorkspace: (options?: RequestOptions) => request<CurrentWorkspace>('/workspace', options),
     getHostTimelines: () => request<HostTimelines>('/workspace/host-timelines'),
     listWorkspaces: () => request<WorkspaceList>('/workspaces'),
+    listPreferences: () => request<Schemas['Preference'][]>('/preferences'),
+    listLocalFonts: () => request<string[]>('/preferences/fonts'),
+    listPrompts: () => request<Schemas['PromptEntry'][]>('/preferences/prompts'),
+    listPromptPresets: () => request<Schemas['PromptPreset'][]>('/preferences/prompt-presets'),
 
     listProjects: <T extends Host>(host: T, options?: RequestOptions) =>
       request<{ pr: Schemas['PremiereSummary']; ae: Schemas['AfterEffectsSummary'] }[T][]>(projectPath(host), options),

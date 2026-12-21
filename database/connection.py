@@ -48,6 +48,28 @@ def table_exists(connection: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
+def initialize_prompt_preferences(connection: sqlite3.Connection) -> None:
+    from .default_prompts import DEFAULT_PROMPT_PRESET_ID, DEFAULT_PROMPTS
+    from .models import CREATE_PREFERENCES, CREATE_PROMPT_ENTRIES, CREATE_PROMPT_PRESETS, PREFERENCES_CURRENT_INDEX
+
+    connection.execute(CREATE_PROMPT_ENTRIES)
+    connection.execute(CREATE_PROMPT_PRESETS)
+    connection.executemany("INSERT OR IGNORE INTO prompt_entries (prompt_id, name, content) VALUES (?, ?, ?)", DEFAULT_PROMPTS)
+    connection.execute("INSERT OR IGNORE INTO prompt_presets VALUES (?, ?, ?)", (
+        DEFAULT_PROMPT_PRESET_ID, "默认 MCP 提示词", json.dumps([item[0] for item in DEFAULT_PROMPTS]),
+    ))
+    connection.execute(CREATE_PREFERENCES)
+    connection.execute(PREFERENCES_CURRENT_INDEX)
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(preferences)")}
+    if "prompt_preset_id" not in columns:
+        connection.execute("ALTER TABLE preferences ADD COLUMN prompt_preset_id TEXT REFERENCES prompt_presets(prompt_preset_id)")
+    connection.execute("UPDATE preferences SET prompt_preset_id=? WHERE prompt_preset_id IS NULL", (DEFAULT_PROMPT_PRESET_ID,))
+    connection.execute("""
+        INSERT INTO preferences (preference_id, allowed_fonts_json, prompt_preset_id, is_current)
+        SELECT 'default', NULL, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM preferences)
+    """, (DEFAULT_PROMPT_PRESET_ID,))
+
+
 def initialize_database() -> None:
     """在同一事务中创建当前结构缺少的表和索引。"""
     from .models import (
@@ -88,11 +110,14 @@ def initialize_database() -> None:
             CREATE_WORKSPACES, WORKSPACES_CURRENT_INDEX, CREATE_OPERATION_LOG, CREATE_PR_EFFECTS, CREATE_DOWNLOAD_CREDENTIALS,
         ):
             connection.execute(statement)
+        initialize_prompt_preferences(connection)
         workspace_columns = {row["name"] for row in connection.execute("PRAGMA table_info(workspaces)")}
         if "pr_sequence_id" not in workspace_columns:
             connection.execute("ALTER TABLE workspaces ADD COLUMN pr_sequence_id TEXT")
         if "ae_comp_id" not in workspace_columns:
             connection.execute("ALTER TABLE workspaces ADD COLUMN ae_comp_id INTEGER")
+        connection.execute("UPDATE workspaces SET pr_sequence_id=NULL, ae_comp_id=NULL "
+                           "WHERE pr_sequence_id IS NOT NULL OR ae_comp_id IS NOT NULL")
         layout_columns = {row["name"] for row in connection.execute("PRAGMA table_info(layout)")}
         if not {"center_x", "center_y"} <= layout_columns:
             for column in ("center_x", "center_y"):

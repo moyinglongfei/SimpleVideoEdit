@@ -3,10 +3,11 @@
 from typing import Annotated, Literal, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, HttpUrl, JsonValue, StringConstraints, model_validator
 
-from .layout import LayoutReference
+from .layout import LayoutIdReference, LayoutReference
 from .pr_project import ProjectArgs, ProjectEditArgs
+from .script import ScriptPlacementArgs
 
 
 # 输入模型
@@ -44,9 +45,12 @@ class ElementArgs(ElementTargetArgs, ProjectEditArgs):
 
 
 # PR 图片和视频放置工具共用的轨道和时间定位参数。
-class PlacementArgs(ElementArgs):
+class PlacementArgs(ElementArgs, ScriptPlacementArgs):
     video_track: int = Field(default=1, ge=1, description="视频轨编号，从 1 开始。")
     placement_seconds: float | None = Field(default=None, ge=0, description="序列中的放置时间，省略时使用播放头位置。")
+    layout: LayoutReference | LayoutIdReference | None = Field(
+        default=None, description="按矩形区域居中并等比缩放，替代 position 和 scale_percent。有顶层 script_item_id 时只需 layout_id。",
+    )
 
 
 # `place_image` 的参数，用于把静态素材放到 PR 序列上。
@@ -64,7 +68,7 @@ class PlaceVideoArgs(PlacementArgs):
 
 
 # `place_audio` 的参数，用于在音轨上放置音频。
-class PlaceAudioArgs(ElementTargetArgs, ProjectEditArgs):
+class PlaceAudioArgs(ElementTargetArgs, ProjectEditArgs, ScriptPlacementArgs):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
     media_path: str = Field(pattern=r"\S", description="本地音频绝对路径。")
@@ -106,6 +110,36 @@ class DownloadMediaArgs(BaseModel):
 
 
 MediaPath = Annotated[str, StringConstraints(pattern=r"\S")]
+
+
+class TrackingRegion(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+
+
+class TrackVideoArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    media_path: MediaPath = Field(validation_alias=AliasChoices("media_path", "video_path"), description="本地原始视频绝对路径。")
+    start_frame: int = Field(default=0, ge=0, validation_alias=AliasChoices("start_frame", "initial_frame", "anchor_frame"), description="标记目标的锚点帧，从 0 开始。")
+    end_frame: int | None = Field(default=None, gt=0, description="向后搜索的上限帧，不包含该帧，省略时最多搜索到视频结尾。")
+    region: TrackingRegion = Field(description="初始帧目标矩形，x/y 为左上角，所有坐标和尺寸均为原视频像素。")
+    tracking_method: Literal["auto", "checker_grid"] = Field(default="auto", description="auto 自动选择一般追踪方法；checker_grid 用于固定区域内重复棋盘格的出现、揭示和消失，返回采样格子的可见程度。")
+    analyze_visibility: bool = Field(default=False, description="分析可分割元素的逐帧可见面积、轮廓、边界变化和生长/收缩方向。")
+    visibility_region: TrackingRegion | None = Field(default=None, description="可选的固定可见性分析范围，覆盖目标完整生长或擦除过程，避免相同颜色的其他元素干扰。")
+    bidirectional: bool = Field(default=True, description="向锚点前后追踪，直到目标出现/消失；false 保留仅向后逐帧追踪。")
+    max_missing_frames: int = Field(default=2, ge=0, le=30, description="双向追踪时允许临时丢失的连续帧数。")
+    fit_curves: bool = Field(default=False, description="默认仅返回逐帧追踪数据。难以自行判断关键节点和缓动时可开启拟合，返回 AE 兼容的参考关键帧与曲线。")
+
+    @model_validator(mode="after")
+    def check_range(self) -> "TrackVideoArgs":
+        if self.end_frame is not None and self.end_frame <= self.start_frame:
+            raise ValueError("end_frame 必须大于 start_frame。")
+        if self.visibility_region is not None and not self.analyze_visibility:
+            raise ValueError("visibility_region 需要 analyze_visibility=true。")
+        return self
 
 
 # `analyze_media` 的参数，用于指定素材和所需预览或分析选项。
@@ -156,9 +190,19 @@ class RegisterElementArgs(ProjectArgs, ElementMetadata):
 
 
 # PR 原生元素放置工具共用的工程、序列、时间和素材描述。
-class NativePlacementArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata):
-    placement_seconds: float = Field(ge=0, allow_inf_nan=False, description="在序列上的放置时间，单位为秒。")
-    duration_seconds: float = Field(gt=0, allow_inf_nan=False, description="显示时长，单位为秒。按序列帧对齐。")
+class NativePlacementTimeArgs(ScriptPlacementArgs):
+    placement_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False, description="在序列上的放置时间，单位为秒。")
+    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="显示时长，单位为秒。按序列帧对齐。")
+
+    @model_validator(mode="after")
+    def require_time(self) -> "NativePlacementTimeArgs":
+        if self.script_item_id is None and (self.placement_seconds is None or self.duration_seconds is None):
+            raise ValueError("请指定 script_item_id，或同时提供 placement_seconds 和 duration_seconds。")
+        return self
+
+
+class NativePlacementArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata, NativePlacementTimeArgs):
+    pass
 
 
 # PR 原生文字等视频轨元素共用的放置参数。
@@ -188,8 +232,8 @@ class PlaceTextArgs(NativeVideoPlacementArgs):
     font_family: AssetDescription | None = Field(default=None, description="可选字体名称，可使用已安装字体的 PostScript 名称。")
     font_size: float | None = Field(default=None, ge=1, allow_inf_nan=False, description="直接设置 Premiere 原生字号，未指定字号或区域时使用 72。")
     fit_box: TextFitBox | None = Field(default=None, description="按序列画面的宽高百分比估算字号，保留原有换行。")
-    layout: LayoutReference | None = Field(
-        default=None, description="按脚本条目的矩形区域居中文字并估算字号，替代 position、font_size 和 fit_box。",
+    layout: LayoutReference | LayoutIdReference | None = Field(
+        default=None, description="按矩形区域居中文字并估算字号，替代 position、font_size 和 fit_box。有顶层 script_item_id 时只需 layout_id。",
     )
     scale_percent: float | None = Field(default=None, gt=0, le=4000, description="文字图层的等比缩放，100 为原始视觉大小。")
     rotation_degrees: float | None = Field(default=None, ge=-32768, le=32767, description="文字图层的旋转角度，单位为度。")
@@ -212,10 +256,8 @@ class PlaceSubtitleArgs(NativePlacementArgs):
 
 
 # `place_adjustment_layer` 的参数，用于在指定时间范围放置调整图层。
-class PlaceAdjustmentLayerArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata):
+class PlaceAdjustmentLayerArgs(ElementTargetArgs, ProjectEditArgs, ElementMetadata, NativePlacementTimeArgs):
     video_track: int = Field(default=1, ge=1, description="视频轨编号，从 1 开始。")
-    placement_seconds: float = Field(ge=0, allow_inf_nan=False, description="在序列上的放置时间，单位为秒。")
-    duration_seconds: float = Field(gt=0, allow_inf_nan=False, description="调整图层时长，单位为秒。")
     project_item_id: str | None = Field(default=None, pattern=r"\S", description="可选。指定已有原生调整图层的 Premiere 素材项 ID。")
 
 

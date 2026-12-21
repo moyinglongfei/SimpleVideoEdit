@@ -5,15 +5,15 @@
 | `workspace_id` | `TEXT PRIMARY KEY NOT NULL` | 服务端生成的工作间 UUID。 |
 | `pr_project_id` | `TEXT` | 外键关联 `pr_project.project_id`。未选 PR 工程时为 `NULL`。 |
 | `ae_project_id` | `TEXT` | 外键关联 `ae_project.project_id`。未选 AE 工程时为 `NULL`。 |
-| `pr_sequence_id` | `TEXT` | PR 的 `switch_sequence` 最近一次成功切换后确认的序列 ID。 |
-| `ae_comp_id` | `INTEGER` | AE 的 `switch_composition` 最近一次成功切换后确认的合成 ID。 |
+| `pr_sequence_id` | `TEXT` | 绑定工程在 PR 中实际打开的活动序列 ID。 |
+| `ae_comp_id` | `INTEGER` | 绑定工程在 AE 中实际打开的活动合成 ID。 |
 | `created_at` | `TEXT NOT NULL` | 创建时间，UTC ISO 8601，精确到毫秒。 |
 | `updated_at` | `TEXT NOT NULL` | 最近一次创建或更新工作间的时间，格式同上。 |
 | `is_current` | `INTEGER NOT NULL DEFAULT 0` | `1` 表示当前工作间，`0` 表示其他工作间。部分唯一索引保证至多一条记录为 `1`。 |
 
-两条工程关联可独立修改，删除工程记录时自动清空对应关联。创建或更新工作间时，数据库在同一事务里切换当前项。FastAPI 启动时恢复这条记录。
+两条工程关联可独立修改，删除工程记录时自动清空对应关联。创建或更新工作间时，数据库在同一事务里切换当前项。当前工作间直接从 SQLite 读取。
 
-切换工具只更新当前工作间中匹配工程的目标。更换或解绑工程会清空该侧目标。普通读取、工程扫描和手动切换宿主窗口不写入这两个字段。新建布局优先选择匹配的目标，已保存的布局保留原画布。
+活动序列和合成由宿主观察器同步，手动切换和工具切换都走同一条路径。只有绑定工程与宿主打开的工程匹配时才会写入目标。宿主关闭、桥接不可用或没有匹配目标时，字段为 `NULL`。启动时先清空上次的目标，等待观察器采样。新建布局优先选择匹配的目标，已保存的布局保留原画布。
 
 ## 资源更新通知
 

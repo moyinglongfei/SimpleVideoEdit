@@ -7,7 +7,7 @@ return projectOperation(function () {
         var roots = layerPropertyRoots(layer);
         for (var i = 0; i < roots.length; i++) walkProperties(roots[i].property, roots[i].path, collect);
     }
-    return {comp_id: comp.id, layer_id: layer.id, properties: result, snapshot: projectState(project)};
+    return {comp_id: comp.id, layer_id: layer.id, properties: result, snapshot: projectState(project, [comp.id])};
 
     function collect(property, path) {
         if (!args.property_path && !property.canVaryOverTime) return;

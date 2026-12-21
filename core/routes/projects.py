@@ -11,11 +11,11 @@ from model.ae_effect import AfterEffectsEffect
 from model.layout import SaveSceneLayoutArgs, ScriptItemLayout
 from model.pr_effect import PremiereEffect
 from model.project import AfterEffectsDetails, AfterEffectsSummary, PremiereDetails, PremiereSummary, ProjectChanges
-from model.script import EditedScript, ScriptItemPatch, WorkspaceScripts
+from model.script import EditedScript, Script, ScriptDraft, ScriptItemDraft, ScriptItemPatch, WorkspaceScripts
 from model.workspace import ProjectType
 from service.pr.effect import list_effects
 from service.pr.project import changes_since, get_project_details, pr_list_projects
-from service.script.crud import patch_project_item
+from service.script.crud import append_project_item, create_project_script, patch_project_item
 from service.workspace import get_workspace_scripts, require_workspace_project_id
 
 
@@ -47,6 +47,26 @@ def patch_script_item(project_type: ProjectType, project_id: str, script_item_id
         raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
     except (OSError, DatabaseError) as error:
         raise HTTPException(503, "暂时无法保存脚本条目。") from error
+
+
+@router.post("/api/scripts/{project_type}/{project_id}", status_code=201)
+def create_script(project_type: ProjectType, project_id: str, draft: ScriptDraft) -> Script:
+    try:
+        return create_project_script(project_id, draft, project_type=project_type)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
+    except (OSError, DatabaseError) as error:
+        raise HTTPException(503, "暂时无法创建脚本。") from error
+
+
+@router.post("/api/scripts/{project_type}/{project_id}/chapters/{chapter_id}/items", status_code=201)
+def add_script_item(project_type: ProjectType, project_id: str, chapter_id: str, draft: ScriptItemDraft) -> EditedScript:
+    try:
+        return append_project_item(project_id, chapter_id, draft, project_type=project_type)
+    except PremiereError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
+    except (OSError, DatabaseError) as error:
+        raise HTTPException(503, "暂时无法添加脚本条目。") from error
 
 
 @router.get("/api/scripts/{project_type}/{project_id}/items/{script_item_id}/layout")

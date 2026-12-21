@@ -1,7 +1,7 @@
 from service.workspace import require_workspace_project_id
 from database.repositories import scene_layouts
-from exceptions import PremiereError
-from model.layout import EditScriptItemLayoutArgs, ReadScriptItemLayoutArgs, SaveSceneLayoutArgs
+from exceptions import AfterEffectsError, PremiereError
+from model.layout import EditScriptItemLayoutArgs, LayoutReference, ReadScriptItemLayoutArgs, SaveSceneLayoutArgs
 
 
 def read_script_item_layout(args: ReadScriptItemLayoutArgs) -> dict:
@@ -9,6 +9,18 @@ def read_script_item_layout(args: ReadScriptItemLayoutArgs) -> dict:
     require_workspace_project_id(project_id, project_type=host)
     result = scene_layouts.get_item_layout(host, project_id, args.script_item_id)
     return {**result, "script_item_id": args.script_item_id, "project_type": host, "project_id": project_id}
+
+
+def ae_layout_position(reference: LayoutReference, project_id: str, comp_id: int) -> list[float]:
+    scene = read_script_item_layout(reference)["scene_layout"]
+    if scene is None:
+        raise AfterEffectsError("scene_layout_not_found", 404, "此脚本条目尚未设置画面布局。")
+    if scene["project_id"] != project_id or scene["comp_id"] != comp_id:
+        raise AfterEffectsError("layout_composition_mismatch", 409, "布局画布与目标 AE 合成不一致。")
+    region = next((region for region in scene["layouts"] if region["layout_id"] == reference.layout_id), None)
+    if region is None:
+        raise AfterEffectsError("scene_region_not_found", 404, "该脚本条目没有指定的 layout_id。")
+    return [region["center_x"], region["center_y"]]
 
 
 def edit_script_item_layout(args: EditScriptItemLayoutArgs) -> dict:

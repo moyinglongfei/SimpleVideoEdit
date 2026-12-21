@@ -64,6 +64,12 @@ class LayoutReference(ReadScriptItemLayoutArgs):
     layout_id: RequiredText = Field(description="脚本条目 scene_layout.layouts 中的区域 ID。")
 
 
+class LayoutIdReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    layout_id: RequiredText = Field(description="顶层 script_item_id 对应布局中的区域 ID。")
+
+
 # FastAPI 响应模型
 
 # 返回单个已保存区域，包含绘制顺序、顶点和计算出的中心坐标。
