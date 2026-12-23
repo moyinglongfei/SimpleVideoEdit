@@ -13,6 +13,7 @@ def read_premiere_script(name: str) -> str:
 CREATE_PROJECT_SCRIPT = read_premiere_script("pr_create_project.jsx")
 SAVE_PROJECT_SCRIPT = read_premiere_script("pr_save_project.jsx")
 SWITCH_PROJECT_SCRIPT = read_premiere_script("switch_project.jsx")
+RELINK_MEDIA_SCRIPT = read_premiere_script("relink_media.jsx")
 ORGANIZE_SCRIPT = read_premiere_script("organize_assets.jsx")
 _TIME_JSX = read_time_jsx()
 SNAPSHOT_SCRIPT = _TIME_JSX + "\n" + read_premiere_script("project_snapshot.jsx")

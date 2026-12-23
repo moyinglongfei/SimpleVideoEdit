@@ -42,13 +42,13 @@ uv venv --python 3.12 --seed .venv
 
 目前 PR 低于 25.6 的版本走 Pymiere 适配器，25.6 起的 UXP 适配器仍待实现，相关调用会返回 `501`。具体安装说明见下文。
 
-### 3. 启动后端
+### 3. 启动后端（可选）
 
 ```powershell
 .\.venv\Scripts\python.exe -m core
 ```
 
-开发时可添加 `--reload`。保持后端运行，默认地址为 `http://127.0.0.1:8000`。
+开发时可添加 `--reload`。默认地址为 `http://127.0.0.1:8000`。若仅通过 MCP 使用，可跳过此步：MCP 连接本地地址且后端未运行时会自动在后台拉起，并在 MCP 断开时自动退出（需要搭配前端页面或 `--reload` 时建议手动启动，MCP 会直接复用；加 `--no-auto-start-backend` 可关闭自动拉起）。
 
 - [健康检查](http://127.0.0.1:8000/api/health)
 - [API 文档](http://127.0.0.1:8000/docs)
@@ -63,7 +63,7 @@ uv venv --python 3.12 --seed .venv
 codex mcp add simple-video-edit --env "PYTHONPATH=$PWD" -- "$PWD\.venv\Scripts\python.exe" -m client.MCP.main --base-url http://127.0.0.1:8000
 ```
 
-在命令末尾加 `--start-premiere` 可自动启动 Premiere Pro，加 `--start-ae` 可自动启动 After Effects。两个参数可以一起用。其他支持 stdio 的 MCP 客户端可以使用相同的 Python 启动命令与参数，并将工作目录或 `PYTHONPATH` 指向项目根目录。
+在命令末尾加 `--start-premiere` 可自动启动 Premiere Pro，加 `--start-ae` 可自动启动 After Effects，两个参数可以一起用；只需单个宿主时可加 `--host pr` 或 `--host ae`（默认 `all`）减少暴露的工具与 Schema 体积。其他支持 stdio 的 MCP 客户端可以使用相同的 Python 启动命令与参数，并将工作目录或 `PYTHONPATH` 指向项目根目录。
 
 注册完成后开启新的 Agent 会话，确认 `simple-video-edit` 的工具可用，并调用 `pr_read_project` 或 `ae_read_project` 检查所需的工程连接状态。
 

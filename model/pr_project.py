@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 class ProjectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    project_id: str | None = Field(default=None, pattern=r"\S", description="可选。用于确认当前工作间仍关联此工程。")
+    project_id: str | None = Field(default=None, pattern=r"\S", description="PR 工程 ID（默认工作间工程）")
 
 
 # PR 工程编辑参数的基类，供工具调度识别需要检查工程版本的操作。
@@ -23,9 +23,9 @@ class ProjectEditArgs(ProjectArgs):
 class PrCreateProjectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    project_name: str | None = Field(default=None, pattern=r"\S", description="工程名。默认生成 projects/工程名/工程名.prproj。")
-    project_path: str | None = Field(default=None, pattern=r"\S", description="可选的绝对路径，须位于 projects 或其直接子目录。")
-    switch_workspace: bool = Field(default=False, description="保存并登记后，将当前工作间切换到新工程。")
+    project_name: str | None = Field(default=None, pattern=r"\S", description="工程名（默认存至 projects/名/名.prproj）")
+    project_path: str | None = Field(default=None, pattern=r"\S", description="绝对路径（须在 projects 或其直接子目录）")
+    switch_workspace: bool = Field(default=False, description="创建后切换当前工作间到新工程")
 
     @model_validator(mode="after")
     def choose_destination(self) -> "PrCreateProjectArgs":
@@ -37,8 +37,8 @@ class PrCreateProjectArgs(BaseModel):
 
 # `pr_read_project` 的参数，用于读取当前编辑状态或完整工程上下文。
 class PrReadProjectArgs(ProjectArgs):
-    project_path: str | None = Field(default=None, pattern=r"\S", description="可选。用于核对当前工作间关联的 .prproj 绝对路径。")
-    full_context: bool = Field(default=False, description="需要重新取得完整工程上下文时设为 true。")
+    project_path: str | None = Field(default=None, pattern=r"\S", description="核对 .prproj 绝对路径")
+    full_context: bool = Field(default=False, description="true 返回完整工程上下文")
 
 
 # `switch_project` 的参数，用工程 ID 或路径选择已登记的工程。
@@ -62,17 +62,15 @@ class SaveProjectArgs(ProjectEditArgs):
 
 # `export_sequence` 的参数，描述目标序列、导出范围和预设。
 class ExportSequenceArgs(ProjectArgs):
-    sequence_id: str | None = Field(default=None, pattern=r"\S", description="目标序列 ID，省略时导出活动序列。")
-    output_path: str = Field(pattern=r"\S", description="输出文件绝对路径，扩展名须与预设匹配，目标须尚未存在。")
-    preset_path: str = Field(pattern=r"\S", description="Adobe 导出预设的 .epr 文件绝对路径。")
-    export_range: Literal["entire", "in_to_out", "work_area"] = Field(
-        default="entire", description="导出整条序列、入点至出点或工作区域。",
-    )
+    sequence_id: str | None = Field(default=None, pattern=r"\S", description="目标序列 ID（默认活动序列）")
+    output_path: str = Field(pattern=r"\S", description="尚不存在的输出绝对路径（扩展名须匹配预设）")
+    preset_path: str = Field(pattern=r"\S", description=".epr 导出预设绝对路径")
+    export_range: Literal["entire", "in_to_out", "work_area"] = Field(default="entire", description="导出范围")
 
 
 # `pr_open_project` 的参数，用于选择要打开并登记的 PR 工程。
 class OpenProjectArgs(ProjectArgs):
-    project_path: str | None = Field(default=None, pattern=r"\S", description="目标 .prproj 绝对路径。两项均省略时打开当前工作间工程。")
+    project_path: str | None = Field(default=None, pattern=r"\S", description=".prproj 绝对路径（均省略打开工作间工程）")
 
     @model_validator(mode="after")
     def check_target(self) -> "OpenProjectArgs":

@@ -49,24 +49,56 @@ def table_exists(connection: sqlite3.Connection, name: str) -> bool:
 
 
 def initialize_prompt_preferences(connection: sqlite3.Connection) -> None:
-    from .default_prompts import DEFAULT_PROMPT_PRESET_ID, DEFAULT_PROMPTS
+    from .default_prompts import DEFAULT_PROMPT_PRESET_ID, DEFAULT_PROMPTS, LEGACY_DEFAULT_PROMPT_IDS
     from .models import CREATE_PREFERENCES, CREATE_PROMPT_ENTRIES, CREATE_PROMPT_PRESETS, PREFERENCES_CURRENT_INDEX
 
     connection.execute(CREATE_PROMPT_ENTRIES)
     connection.execute(CREATE_PROMPT_PRESETS)
-    connection.executemany("INSERT OR IGNORE INTO prompt_entries (prompt_id, name, content) VALUES (?, ?, ?)", DEFAULT_PROMPTS)
+    entry_columns = {row["name"] for row in connection.execute("PRAGMA table_info(prompt_entries)")}
+    migrated_type = "type" not in entry_columns
+    if migrated_type:
+        connection.execute("ALTER TABLE prompt_entries ADD COLUMN type TEXT NOT NULL DEFAULT 'system'")
+    connection.executemany(
+        "INSERT OR IGNORE INTO prompt_entries (prompt_id, name, type, content) VALUES (?, ?, ?, ?)",
+        DEFAULT_PROMPTS,
+    )
+    default_ids = [item[0] for item in DEFAULT_PROMPTS]
     connection.execute("INSERT OR IGNORE INTO prompt_presets VALUES (?, ?, ?)", (
-        DEFAULT_PROMPT_PRESET_ID, "默认 MCP 提示词", json.dumps([item[0] for item in DEFAULT_PROMPTS]),
+        DEFAULT_PROMPT_PRESET_ID, "默认 MCP 提示词", json.dumps(default_ids),
     ))
+    if migrated_type:
+        default_row = connection.execute(
+            "SELECT prompt_ids_json FROM prompt_presets WHERE prompt_preset_id=?", (DEFAULT_PROMPT_PRESET_ID,),
+        ).fetchone()
+        if default_row is not None and json.loads(default_row["prompt_ids_json"]) == list(LEGACY_DEFAULT_PROMPT_IDS):
+            connection.executemany(
+                "INSERT OR REPLACE INTO prompt_entries (prompt_id, name, type, content) VALUES (?, ?, ?, ?)",
+                DEFAULT_PROMPTS,
+            )
+            connection.execute(
+                "UPDATE prompt_presets SET prompt_ids_json=? WHERE prompt_preset_id=?",
+                (json.dumps(default_ids), DEFAULT_PROMPT_PRESET_ID),
+            )
+            referenced = {
+                prompt_id
+                for row in connection.execute("SELECT prompt_ids_json FROM prompt_presets")
+                for prompt_id in json.loads(row["prompt_ids_json"])
+            }
+            obsolete = [prompt_id for prompt_id in LEGACY_DEFAULT_PROMPT_IDS if prompt_id not in default_ids and prompt_id not in referenced]
+            if obsolete:
+                connection.executemany("DELETE FROM prompt_entries WHERE prompt_id=?", [(prompt_id,) for prompt_id in obsolete])
     connection.execute(CREATE_PREFERENCES)
     connection.execute(PREFERENCES_CURRENT_INDEX)
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(preferences)")}
     if "prompt_preset_id" not in columns:
         connection.execute("ALTER TABLE preferences ADD COLUMN prompt_preset_id TEXT REFERENCES prompt_presets(prompt_preset_id)")
+    if "ae_export_formats_json" not in columns:
+        connection.execute("ALTER TABLE preferences ADD COLUMN ae_export_formats_json TEXT NOT NULL DEFAULT '{}'")
     connection.execute("UPDATE preferences SET prompt_preset_id=? WHERE prompt_preset_id IS NULL", (DEFAULT_PROMPT_PRESET_ID,))
+    connection.execute("UPDATE preferences SET ae_export_formats_json='{}' WHERE ae_export_formats_json IS NULL")
     connection.execute("""
-        INSERT INTO preferences (preference_id, allowed_fonts_json, prompt_preset_id, is_current)
-        SELECT 'default', NULL, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM preferences)
+        INSERT INTO preferences (preference_id, allowed_fonts_json, prompt_preset_id, ae_export_formats_json, is_current)
+        SELECT 'default', NULL, ?, '{}', 1 WHERE NOT EXISTS (SELECT 1 FROM preferences)
     """, (DEFAULT_PROMPT_PRESET_ID,))
 
 

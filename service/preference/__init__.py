@@ -4,9 +4,14 @@ from model.preference import Preference
 from utils.text_layout import choose_text_font, installed_font_names, normalize_font_names
 
 
-def save_preference(preference_id: str | None, allowed_fonts: list[str] | None, prompt_preset_id: str | None = None) -> Preference | None:
+def save_preference(
+    preference_id: str | None,
+    allowed_fonts: list[str] | None,
+    prompt_preset_id: str | None = None,
+    ae_export_formats: dict[str, str] | None = None,
+) -> Preference | None:
     fonts = None if allowed_fonts is None else normalize_font_names(allowed_fonts)
-    return preferences.save_preference(preference_id, fonts, prompt_preset_id)
+    return preferences.save_preference(preference_id, fonts, prompt_preset_id, ae_export_formats)
 
 
 def read_preference() -> dict:

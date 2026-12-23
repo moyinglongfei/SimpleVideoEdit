@@ -7,7 +7,7 @@
 | `parent_bin_id` | `TEXT` | 同一工程的父素材箱 ID。顶层素材箱为 `NULL`。 |
 | `name` | `TEXT NOT NULL` | Premiere 中的素材箱名称。 |
 
-主键为 `(project_id, bin_id)`。素材箱层级对应 Premiere 项目面板中的位置。
+主键为 `(project_id, bin_id)`，`(project_id, parent_bin_id)` 自引用本表（延迟检查）。素材箱层级对应 Premiere 项目面板中的位置，删除 PR 工程记录时级联清理它的素材箱。
 
 素材通过 `element.pr_project_bins_json` 记录各 PR 工程里的素材箱 ID 列表。当前工程对应空数组时，该素材已关联工程，尚未分配素材箱。
 

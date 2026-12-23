@@ -2,6 +2,6 @@ from model.pr_project import PremiereAppArgs
 from service.pr.project import pr_quit_app
 
 NAME = "pr_quit_app"
-DESCRIPTION = "自动保存 Premiere 中全部打开的工程，再退出应用并确认进程停止。尚无路径的工程会另存到 projects，保存失败时停止退出。"
+DESCRIPTION = "自动保存 PR 中所有打开的工程（无路径则另存到 projects，保存失败则中止）并退出应用。"
 INPUT_MODEL = PremiereAppArgs
 execute = pr_quit_app

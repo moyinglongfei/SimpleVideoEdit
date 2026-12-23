@@ -313,6 +313,7 @@ CREATE_PROMPT_ENTRIES = """
     CREATE TABLE IF NOT EXISTS prompt_entries (
         prompt_id TEXT PRIMARY KEY NOT NULL,
         name TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'system',
         content TEXT NOT NULL
     )
 """
@@ -328,6 +329,7 @@ CREATE_PREFERENCES = """
         preference_id TEXT PRIMARY KEY NOT NULL,
         allowed_fonts_json TEXT CHECK (allowed_fonts_json IS NULL OR json_type(allowed_fonts_json) = 'array'),
         prompt_preset_id TEXT NOT NULL DEFAULT 'default' REFERENCES prompt_presets(prompt_preset_id),
+        ae_export_formats_json TEXT NOT NULL DEFAULT '{}' CHECK (json_type(ae_export_formats_json) = 'object'),
         is_current INTEGER NOT NULL DEFAULT 0 CHECK (is_current IN (0, 1))
     )
 """

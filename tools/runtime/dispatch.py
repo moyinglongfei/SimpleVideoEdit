@@ -33,8 +33,9 @@ from service.pr.project import (
 from service.pr.project.batch import BatchEditRun
 
 from ..common import (
-    create_script, edit_script_item, edit_script_item_layout, get_queue_status, list_operations,
-    read_preference, read_prompt, read_script_item_layout, read_workspace, track_video,
+    analyze_audio, analyze_media, batch_adjust, create_script, download_media, edit_script_item,
+    edit_script_item_layout, get_queue_status, import_project, list_operations, read_preference, read_prompt,
+    read_script_item_layout, read_workspace, register_element, track_video,
 )
 from ..ae import add_effect as add_effect
 from ..ae import add_keyframes as ae_add_keyframes
@@ -72,11 +73,11 @@ from ..ae import update_project as update_project
 from ..ae import update_effect as update_effect
 from ..ae import update_layer as update_layer
 from ..pr import (
-    add_clip_effect, add_keyframes, add_transition, analyze_audio, analyze_media, batch_adjust, capture_frame, close_project, copy_clip, create_project,
-    create_sequence, cut_clip, delete_clip, download_media, edit_clip_properties, export_sequence,
+    add_clip_effect, add_keyframes, add_transition, capture_frame, close_project, copy_clip, create_project,
+    create_sequence, cut_clip, delete_clip, edit_clip_properties, export_sequence,
     move_clip, move_clip_to_track, open_project,
     organize_assets, place_adjustment_layer, place_audio, place_image, place_subtitle, place_text, place_video, read_clip, read_effect_parameters,
-    quit_app, read_effects, read_project, register_element, restart_app, save_project, set_clip_speed, start_app, switch_project, switch_sequence,
+    quit_app, read_effects, read_project, restart_app, save_project, set_clip_speed, start_app, switch_project, switch_sequence,
 )
 
 from .batch import needs_initial_version
@@ -88,7 +89,7 @@ PR_TOOLS = {
         open_project, close_project, start_app, quit_app, restart_app,
         organize_assets, place_image, place_video, place_audio, read_clip, move_clip, move_clip_to_track, cut_clip, set_clip_speed,
         edit_clip_properties, copy_clip, delete_clip, add_keyframes, add_clip_effect, add_transition, save_project,
-        register_element, download_media, analyze_media, analyze_audio, place_text, place_subtitle, place_adjustment_layer, batch_adjust,
+        place_text, place_subtitle, place_adjustment_layer,
     )
 }
 AE_TOOLS = {tool.NAME: tool for tool in (
@@ -102,19 +103,32 @@ AE_TOOLS = {tool.NAME: tool for tool in (
 )}
 COMMON_TOOLS = {tool.NAME: tool for tool in (
     create_script, edit_script_item,
-    read_script_item_layout, edit_script_item_layout, get_queue_status, read_workspace, read_preference, read_prompt, list_operations, track_video,
+    read_script_item_layout, edit_script_item_layout, get_queue_status, import_project, read_workspace, read_preference, read_prompt, list_operations, track_video,
+    register_element, download_media, analyze_media, analyze_audio, batch_adjust,
 )}
-PR_BATCH_TOOLS = PR_TOOLS | {tool.NAME: tool for tool in (create_script, edit_script_item, get_queue_status)}
+PR_BATCH_TOOLS = PR_TOOLS | {tool.NAME: tool for tool in (
+    register_element, download_media, analyze_media, analyze_audio, create_script, edit_script_item, get_queue_status,
+)}
 TOOLS = PR_TOOLS | AE_TOOLS | COMMON_TOOLS
+
+
+def tools_for_host(host: str = "all") -> dict:
+    if host == "pr":
+        return PR_TOOLS | COMMON_TOOLS
+    if host == "ae":
+        return AE_TOOLS | COMMON_TOOLS
+    if host == "all":
+        return TOOLS
+    raise ValueError(f"Unsupported MCP host filter: {host}")
+
+
 AE_PROJECT_EDITS = frozenset(tool.NAME for tool in (
     update_project, ae_save_project, create_composition, place_precomposition, precompose_layers,
     place_element, place_mask, edit_path, update_layer, copy_layer, move_layer, delete_layer,
     add_effect, update_effect, delete_effect, apply_animation_preset, apply_puppet_pins, ae_add_keyframes,
 ))
 AE_BATCH_TOOLS = {name: AE_TOOLS[name] for name in AE_PROJECT_EDITS - {update_project.NAME, ae_save_project.NAME}}
-_LOCAL_TOOLS = set(COMMON_TOOLS) | {
-    analyze_audio.NAME, analyze_media.NAME, download_media.NAME, list_projects.NAME, register_element.NAME,
-}
+_LOCAL_TOOLS = (set(COMMON_TOOLS) - {batch_adjust.NAME, import_project.NAME}) | {list_projects.NAME}
 _LIFECYCLE_TOOLS = {close_project.NAME, start_app.NAME, quit_app.NAME, restart_app.NAME}
 _SHORT_TIMEOUT_TOOLS = {
     "pr_read_project", "pr_read_effects", "pr_read_effect_parameters", "read_clip",
@@ -147,6 +161,15 @@ def tool_uses_premiere(name: str, arguments: dict) -> bool:
 
 
 def tool_lane(name: str, arguments: dict) -> Lane:
+    if name == import_project.NAME:
+        raw_path = arguments.get("project_path")
+        if isinstance(raw_path, str):
+            suffix = Path(raw_path).suffix.lower()
+            if suffix == ".aep":
+                return "after_effects"
+            if suffix == ".prproj":
+                return "premiere"
+        return "local"
     if name == batch_adjust.NAME and batch_uses_ae(arguments):
         return "after_effects"
     if name in _LOCAL_TOOLS:
@@ -167,6 +190,8 @@ def dispatch(
     progress: Callable[[int, str | None], None] | None = None,
 ) -> dict:
     """在分配的执行通道内调用工具并同步结果。"""
+    if name == import_project.NAME:
+        return import_project.execute(arguments)
     if name in AE_TOOLS:
         return _dispatch_ae(name, arguments, expected_version=expected_version, include_changes=include_changes)
     if isinstance(arguments, BatchToolArgs):

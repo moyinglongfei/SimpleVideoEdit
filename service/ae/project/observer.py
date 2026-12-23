@@ -10,6 +10,10 @@ from model.workspace import HostTimeline
 
 from ..adapters.jsxAep.process import after_effects_pid
 from .crud import _call, ae_read_project
+from .output.template import OUTPUT_TEMPLATES_AEP
+
+
+_IGNORED_AEP_KEY = normcase(str(OUTPUT_TEMPLATES_AEP.resolve()))
 
 
 def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | None, float, float | None]:
@@ -25,6 +29,8 @@ def _observe(pid: int, previous: tuple | None, scanned: float) -> tuple[tuple | 
             return None, scanned, 4
         raise
     path = state.get("project_path")
+    if path and normcase(str(Path(path).resolve())) == _IGNORED_AEP_KEY:
+        return previous, scanned, 1.5
     comp_id = state.get("active_comp_id")
     observer.report_state(pid, HostTimeline(comp_id, state.get("active_comp_name") or "", path)
                           if comp_id is not None else None, bridge_ready=True)

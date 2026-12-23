@@ -1498,6 +1498,10 @@ export interface components {
             allowed_fonts: string[] | null;
             /** Prompt Preset Id */
             prompt_preset_id: string;
+            /** Ae Export Formats */
+            ae_export_formats: {
+                [key: string]: string;
+            };
             /** Is Current */
             is_current: boolean;
         };
@@ -1513,6 +1517,13 @@ export interface components {
              * @description MCP 连接使用的提示词预设 ID，创建时省略采用默认预设，更新时省略沿用原有预设。
              */
             prompt_preset_id?: string | null;
+            /**
+             * Ae Export Formats
+             * @description AE 按文件扩展名映射默认导出格式或模板名（如 {'mp4': 'AfterCodecs .mp4', 'mov': '高品质'}）。创建时省略为空，更新时省略沿用原值。
+             */
+            ae_export_formats?: {
+                [key: string]: string;
+            } | null;
         };
         /** PremiereDetails */
         PremiereDetails: {
@@ -1712,6 +1723,8 @@ export interface components {
             prompt_id: string;
             /** Name */
             name: string;
+            /** Type */
+            type: string;
             /** Content */
             content: string;
         };
@@ -1719,6 +1732,12 @@ export interface components {
         PromptEntryDraft: {
             /** Name */
             name: string;
+            /**
+             * Type
+             * @default system
+             * @description 提示词挂载类型。system 在连接时挂载；pr/ae 在首次读取对应工程时挂载；其他自定义类型按需用 read_prompt 读取。
+             */
+            type?: string;
             /** Content */
             content: string;
         };
@@ -1730,6 +1749,10 @@ export interface components {
             prompt_preset_id: string;
             /** Instructions */
             instructions: string;
+            /** Pr Instructions */
+            pr_instructions: string;
+            /** Ae Instructions */
+            ae_instructions: string;
         };
         /** PromptPreset */
         PromptPreset: {

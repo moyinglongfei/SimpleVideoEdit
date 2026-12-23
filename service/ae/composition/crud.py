@@ -1,6 +1,5 @@
 from base64 import b64encode
 from math import ceil
-from os import name as os_name
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -8,12 +7,10 @@ from PIL import Image
 
 from database.repositories.workspaces import sync_host_timeline
 from exceptions import AfterEffectsError
-from exceptions.ae_project import AE_PROJECT_FAILURES
-from model.composition import AeCaptureFrameArgs, AeExportCompositionArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
+from model.composition import AeCaptureFrameArgs, CreateCompositionArgs, PlacePrecompositionArgs, PrecomposeLayersArgs, SwitchCompositionArgs
 from model.workspace import HostTimeline
 from tools.runtime.operation_log import record_project_path
 from utils.frame_preview import compose_frames, read_exported_frame
-from utils.file_names import _valid_name
 from utils.time import exact_frame_rate
 
 from ..layer.crud import _run_layer_operation
@@ -127,59 +124,3 @@ def ae_capture_frame(args: AeCaptureFrameArgs) -> dict:
     return {
         **result, "width": width, "height": height, "mime_type": "image/png", "image_base64": b64encode(png).decode("ascii"),
     }
-
-
-def ae_export_composition(args: AeExportCompositionArgs) -> dict:
-    path = _target_path(args)
-    if path is not None:
-        record_project_path(path)
-    output = Path(args.output_path)
-    if not output.is_absolute() or output.suffix.lower() != ".mp4" or not _valid_name(output.name) or not output.parent.is_dir():
-        raise _error("ae_export_output_invalid")
-    output = output.parent.resolve() / output.name
-    if output.exists() or output.is_symlink():
-        raise _error("ae_export_output_exists")
-    failed_attempts = []
-    excluded_templates = []
-    max_attempts = 1 if args.output_template is not None else 3
-    for attempt in range(max_attempts):
-        try:
-            with TemporaryDirectory(prefix="sve-ae-export-", dir=output.parent, ignore_cleanup_errors=True) as directory:
-                staged = Path(directory) / "render.mp4"
-                result = _call("export_composition", {"project_path": str(path) if path else None, "comp_id": args.comp_id,
-                               "output_path": str(staged), "output_template": args.output_template,
-                               "render_template": args.render_template, "render_settings": args.render_settings,
-                               "output_settings": args.output_settings,
-                               "excluded_output_templates": excluded_templates, "export_range": args.export_range}, timeout=3600)
-                actual = _confirm_project(result, path)
-                if actual is not None:
-                    record_project_path(actual)
-                if (result.get("exported") is not True or type(result.get("comp_id")) is not int
-                        or (args.comp_id is not None and result["comp_id"] != args.comp_id)
-                        or not staged.is_file() or not staged.stat().st_size
-                        or any(file != staged for file in staged.parent.iterdir())):
-                    raise _error("ae_export_failed")
-                size = staged.stat().st_size
-                if os_name == "nt":
-                    staged.rename(output)
-                else:
-                    output.hardlink_to(staged)
-            return {**result, "project_id": args.project_id, "output_path": str(output), "size_bytes": size,
-                    "export_range": args.export_range, "failed_attempts": failed_attempts}
-        except AfterEffectsError as error:
-            if error.code == "ae_export_template_invalid" and failed_attempts:
-                raise AfterEffectsError("ae_export_failed", *AE_PROJECT_FAILURES["ae_export_failed"],
-                                        details={"attempts": failed_attempts}) from error
-            failed_attempts.append({"code": error.code, "message": str(error), **error.details})
-            template = error.details.get("output_template")
-            if (error.code == "ae_export_failed" and error.details.get("render_stage") == "render"
-                    and isinstance(template, str) and template not in excluded_templates and attempt + 1 < max_attempts):
-                excluded_templates.append(template)
-                continue
-            if len(failed_attempts) > 1:
-                error.details["attempts"] = failed_attempts
-            raise
-        except FileExistsError as error:
-            raise _error("ae_export_output_exists") from error
-        except OSError as error:
-            raise _error("ae_export_failed") from error

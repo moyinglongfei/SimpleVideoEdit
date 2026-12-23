@@ -6,17 +6,17 @@ from fastapi.responses import StreamingResponse
 from core.resource_events import resource_events
 from database.connection import DatabaseError
 from database.repositories import ae_effects, ae_projects, scene_layouts
-from exceptions import PremiereError
+from exceptions import AfterEffectsError, PremiereError
 from model.ae_effect import AfterEffectsEffect
 from model.layout import SaveSceneLayoutArgs, ScriptItemLayout
 from model.pr_effect import PremiereEffect
 from model.project import AfterEffectsDetails, AfterEffectsSummary, PremiereDetails, PremiereSummary, ProjectChanges
 from model.script import EditedScript, Script, ScriptDraft, ScriptItemDraft, ScriptItemPatch, WorkspaceScripts
-from model.workspace import ProjectType
+from model.workspace import ImportProjectArgs, ProjectType
 from service.pr.effect import list_effects
 from service.pr.project import changes_since, get_project_details, pr_list_projects
 from service.script.crud import append_project_item, create_project_script, patch_project_item
-from service.workspace import get_workspace_scripts, require_workspace_project_id
+from service.workspace import get_workspace_scripts, import_project as import_workspace_project, require_workspace_project_id
 
 
 router = APIRouter()
@@ -195,3 +195,13 @@ def list_ae_effects() -> list[AfterEffectsEffect]:
         return ae_effects.list_effects()
     except (OSError, DatabaseError) as error:
         raise HTTPException(503, "暂时无法读取 AE 效果目录。") from error
+
+
+@router.post("/api/projects/import", status_code=201)
+def import_existing_project(body: ImportProjectArgs) -> dict:
+    try:
+        return import_workspace_project(body)
+    except (PremiereError, AfterEffectsError) as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
+    except (OSError, DatabaseError) as error:
+        raise HTTPException(503, "导入工程失败。") from error

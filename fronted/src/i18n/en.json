@@ -17,13 +17,21 @@
     "newPrompt": "New prompt",
     "newPromptPreset": "New prompt preset",
     "promptName": "Name",
+    "promptType": "Type",
+    "promptTypeHint": "system: on connect; pr / ae: on first project read; any other type is loaded on demand via read_prompt.",
     "promptContent": "Prompt content",
     "savePrompt": "Save prompt",
     "savePreset": "Save preset",
     "addPrompt": "Add prompt",
     "removePrompt": "Remove from preset",
     "moveUp": "Move up",
-    "moveDown": "Move down"
+    "moveDown": "Move down",
+    "aeExportFormats": "AE default export formats (by extension)",
+    "aeExportFormatsHint": "Example: mp4 → AfterCodecs .mp4, mov → QuickTime. Applied automatically when format/template is omitted.",
+    "aeExportExtPlaceholder": "Extension (e.g. mp4)",
+    "aeExportFormatPlaceholder": "Format or AE template name",
+    "addExportFormat": "Add format mapping",
+    "removeExportFormat": "Remove"
   },
   "timeline": {
     "label": "Frame timeline",

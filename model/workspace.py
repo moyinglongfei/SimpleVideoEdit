@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 # 输入模型及共用标识
@@ -28,6 +28,16 @@ class CreateWorkspace(WorkspaceProject):
 # `read_workspace` 工具的空参数模型，用于读取当前工作间。
 class ReadWorkspaceArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# `import_project` 工具及接口的参数，自动识别 `.prproj` / `.aep` 并导入到 `projects/` 与数据库。
+class ImportProjectArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    project_path: ProjectId = Field(description="要导入的已有 .prproj 或 .aep 工程文件绝对路径")
+    project_name: ProjectId | None = Field(default=None, description="导入到 projects/<name>/ 下的工程名（默认沿用原文件名）")
+    copy_media: bool = Field(default=False, description="是否复制引用的本地素材到 projects/<name>/media/ 并重链接（默认 false，保留原引用）")
+    switch_workspace: bool = Field(default=False, description="导入完成后切换当前工作间到该工程")
 
 
 # FastAPI 响应模型
@@ -65,6 +75,7 @@ __all__ = [
     "HostConnections",
     "HostTimeline",
     "HostTimelines",
+    "ImportProjectArgs",
     "ProjectId",
     "ProjectType",
     "ReadWorkspaceArgs",

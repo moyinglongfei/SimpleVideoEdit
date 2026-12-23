@@ -7,4 +7,5 @@ fronted/dist/
 /file_permissions.local.sqlite3*
 /projects/
 /cache/
+/tests/artifacts/
 debug.log

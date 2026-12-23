@@ -50,13 +50,12 @@ class PrecomposeLayersArgs(SwitchCompositionArgs):
 
 # `ae_capture_frame` 的参数，用于指定要预览的合成和时间。
 class AeCaptureFrameArgs(AeReadProjectArgs):
-    comp_id: CompId | None = Field(default=None, description="目标合成 ID，省略时使用当前活动合成。")
-    time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False,
-                                      description="从合成起点算起的秒数。省略时使用播放头位置。")
+    comp_id: CompId | None = Field(default=None, description="目标合成 ID（默认活动合成）")
+    time_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False, description="抓帧秒数（默认播放头）")
     times_seconds: list[Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = Field(
-        default=None, min_length=1, max_length=12, description="按顺序抓取多个时间点，合成为一张带标签的 PNG。",
+        default=None, min_length=1, max_length=12, description="多时间点拼图秒数列表",
     )
-    resolution: Literal["full", "half", "quarter"] = Field(default="half", description="AE 原生预览渲染分辨率，默认半分辨率。")
+    resolution: Literal["full", "half", "quarter"] = Field(default="half", description="预览分辨率（默认 half）")
 
     @model_validator(mode="after")
     def choose_times(self) -> "AeCaptureFrameArgs":
@@ -66,13 +65,27 @@ class AeCaptureFrameArgs(AeReadProjectArgs):
 
 
 class AeExportCompositionArgs(AeReadProjectArgs):
-    comp_id: CompId | None = Field(default=None, description="目标合成 ID，省略时使用活动合成。")
-    output_path: str = Field(pattern=r"\S", description="尚不存在的 .mp4 文件绝对路径。")
-    output_template: str | None = Field(default=None, pattern=r"\S", description="AE 已安装的 H.264 输出模块模板名称，默认优先使用 15 Mbps。")
-    render_template: str | None = Field(default=None, pattern=r"\S", description="AE 已安装的渲染设置模板名称。")
-    render_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="覆盖 AE 原生渲染设置，使用 AE 可写的英文设置名。")
-    output_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="覆盖 AE 原生输出模块可写设置，编码器参数由 output_template 指定。")
-    export_range: Literal["entire", "work_area"] = "entire"
+    comp_id: CompId | None = Field(default=None, description="目标合成 ID（默认活动合成）")
+    output_path: str = Field(pattern=r"\S", description="尚不存在的输出视频绝对路径（如 .mp4/.mov）")
+    output_template: str | None = Field(default=None, pattern=r"\S", description="AE 输出模块模板名（与 output_format 互斥）")
+    output_format: str | None = Field(default=None, pattern=r"\S", description="导出格式（如 AfterCodecs .mp4、H.264、QuickTime；省略时查偏好设置，缺模板时自动从种子注册本机支持的格式）")
+    render_template: str | None = Field(default=None, pattern=r"\S", description="渲染设置模板名")
+    render_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="AE 渲染设置覆写（英文名）")
+    output_settings: dict[str, str | int | Finite | bool] | None = Field(default=None, description="AE 输出模块设置覆写")
+    export_range: Literal["entire", "work_area"] = Field(default="entire", description="导出范围：entire（整条合成）或 work_area（工作区）")
+    start_seconds: NonnegativeSeconds | None = Field(default=None, description="自定义导出起点秒数（默认 0）")
+    end_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="自定义导出终点秒数（默认合成末尾）")
+
+    @model_validator(mode="after")
+    def check_template_conflict(self) -> "AeExportCompositionArgs":
+        if self.output_template is not None and self.output_format is not None:
+            raise ValueError("请在 output_template 和 output_format 中选择一项。")
+        has_custom_span = self.start_seconds is not None or self.end_seconds is not None
+        if has_custom_span and self.export_range == "work_area":
+            raise ValueError("自定义 start_seconds/end_seconds 与 export_range='work_area' 不能同时指定。")
+        if self.start_seconds is not None and self.end_seconds is not None and self.end_seconds <= self.start_seconds:
+            raise ValueError("end_seconds 必须大于 start_seconds。")
+        return self
 
 
 # FastAPI 响应模型

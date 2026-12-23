@@ -16,9 +16,9 @@ Vertex = Annotated[tuple[Coordinate, Coordinate], Field(strict=False)]
 class LayoutRegion(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    layout_id: RequiredText | None = Field(default=None, description="编辑已有区域时传原 layout_id，新建时省略。")
-    name: RequiredText = Field(description="区域名称。")
-    vertices: list[Vertex] = Field(min_length=3, description="沿边界顺序排列的 [x, y] 像素坐标，从画布左上角计。")
+    layout_id: RequiredText | None = Field(default=None, description="已有区域保留原 ID，新建省略")
+    name: RequiredText = Field(description="区域名称")
+    vertices: list[Vertex] = Field(min_length=3, description="沿边界顺序 [x, y] 像素坐标（左上角原点）")
 
 
 # `PUT .../layout` 的请求体，也是 MCP 布局编辑转换后的保存参数。
@@ -42,15 +42,15 @@ class SaveSceneLayoutArgs(BaseModel):
 class ReadScriptItemLayoutArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    script_item_id: RequiredText = Field(description="当前工作间 PR 或 AE 工程的脚本条目 ID。")
+    script_item_id: RequiredText = Field(description="脚本条目 ID")
 
 
 # `edit_script_item_layout` 的参数，携带读取版本和完整区域列表。
 class EditScriptItemLayoutArgs(ReadScriptItemLayoutArgs):
-    revision: RequiredText = Field(description="read_script_item_layout 返回的 revision。即使条目还没有布局，也先读取一次。")
-    layouts: list[LayoutRegion] = Field(description="完整、有序的区域列表。未列出的旧区域从该画面移除，可用空列表清空。")
-    sequence_id: RequiredText | None = Field(default=None, description="当前工作间 PR 工程的画布序列 ID。")
-    comp_id: CompId | None = Field(default=None, description="当前工作间 AE 工程的画布合成 ID。")
+    revision: RequiredText = Field(description="read_script_item_layout 返回的 revision")
+    layouts: list[LayoutRegion] = Field(description="完整有序区域列表（未列旧区域将移除，空列表清空）")
+    sequence_id: RequiredText | None = Field(default=None, description="PR 画布序列 ID")
+    comp_id: CompId | None = Field(default=None, description="AE 画布合成 ID")
 
     @model_validator(mode="after")
     def check_canvas(self) -> "EditScriptItemLayoutArgs":
@@ -61,13 +61,13 @@ class EditScriptItemLayoutArgs(ReadScriptItemLayoutArgs):
 
 # 素材放置和 PR 位置关键帧的布局引用，用脚本条目及区域 ID 查找坐标。
 class LayoutReference(ReadScriptItemLayoutArgs):
-    layout_id: RequiredText = Field(description="脚本条目 scene_layout.layouts 中的区域 ID。")
+    layout_id: RequiredText = Field(description="布局区域 ID")
 
 
 class LayoutIdReference(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    layout_id: RequiredText = Field(description="顶层 script_item_id 对应布局中的区域 ID。")
+    layout_id: RequiredText = Field(description="布局区域 ID（沿用顶层 script_item_id）")
 
 
 # FastAPI 响应模型

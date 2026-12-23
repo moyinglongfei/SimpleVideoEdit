@@ -11,6 +11,7 @@ const promptPresets = ref<Schemas['PromptPreset'][] | null>(null)
 const promptReadError = ref(false)
 const promptEditorId = ref('')
 const promptName = ref('')
+const promptType = ref('system')
 const promptContent = ref('')
 const presetEditorId = ref<string | null>(null)
 const presetName = ref('')
@@ -25,6 +26,7 @@ function choosePrompt(id: string) {
   promptEditorId.value = id
   const entry = promptEntries.value?.find(item => item.prompt_id === id)
   promptName.value = entry?.name ?? ''
+  promptType.value = entry?.type ?? 'system'
   promptContent.value = entry?.content ?? ''
   promptError.value = ''
 }
@@ -53,7 +55,7 @@ async function savePromptConfiguration(kind: 'prompt' | 'preset') {
   promptError.value = ''
   try {
     if (kind === 'prompt') {
-      const saved = await api.savePrompt(promptEditorId.value, { name: promptName.value, content: promptContent.value })
+      const saved = await api.savePrompt(promptEditorId.value, { name: promptName.value, type: promptType.value, content: promptContent.value })
       promptEntries.value = [...(promptEntries.value ?? []).filter(item => item.prompt_id !== saved.prompt_id), saved]
       choosePrompt(saved.prompt_id)
     } else {
@@ -90,13 +92,22 @@ onUnmounted(() => controller.abort())
       <label>{{ $t('preference.promptEntry') }}
         <select :value="promptEditorId" :disabled="promptBusy" @change="choosePrompt(($event.target as HTMLSelectElement).value)">
           <option value="">{{ $t('preference.newPrompt') }}</option>
-          <option v-for="item in promptEntries ?? []" :key="item.prompt_id" :value="item.prompt_id">{{ item.name }}</option>
+          <option v-for="item in promptEntries ?? []" :key="item.prompt_id" :value="item.prompt_id">{{ item.name }} ({{ item.type }})</option>
         </select>
       </label>
       <small v-if="promptEditorId"><code>{{ promptEditorId }}</code></small>
       <label>{{ $t('preference.promptName') }}<input v-model.trim="promptName" required :disabled="promptBusy" /></label>
+      <label>{{ $t('preference.promptType') }}
+        <input v-model.trim="promptType" list="prompt-type-suggestions" required :disabled="promptBusy" />
+        <datalist id="prompt-type-suggestions">
+          <option value="system" />
+          <option value="pr" />
+          <option value="ae" />
+        </datalist>
+        <small>{{ $t('preference.promptTypeHint') }}</small>
+      </label>
       <label>{{ $t('preference.promptContent') }}<textarea v-model="promptContent" rows="9" required :disabled="promptBusy" /></label>
-      <button type="submit" :disabled="promptBusy || !promptName || !promptContent.trim()">{{ $t('preference.savePrompt') }}</button>
+      <button type="submit" :disabled="promptBusy || !promptName || !promptType || !promptContent.trim()">{{ $t('preference.savePrompt') }}</button>
     </form>
     <form class="preference-form" @submit.prevent="savePromptConfiguration('preset')">
       <label>{{ $t('preference.promptPreset') }}
@@ -109,7 +120,7 @@ onUnmounted(() => controller.abort())
       <label>{{ $t('preference.promptName') }}<input v-model.trim="presetName" required :disabled="promptBusy" /></label>
       <ol class="prompt-order">
         <li v-for="(id, index) in presetPromptIds" :key="id">
-          <span>{{ promptEntries?.find(item => item.prompt_id === id)?.name ?? id }}</span>
+          <span>{{ promptEntries?.find(item => item.prompt_id === id)?.name ?? id }} <code>{{ promptEntries?.find(item => item.prompt_id === id)?.type ?? '' }}</code></span>
           <button type="button" :disabled="promptBusy || index === 0" :aria-label="$t('preference.moveUp')" @click="movePrompt(index, -1)">↑</button>
           <button type="button" :disabled="promptBusy || index === presetPromptIds.length - 1" :aria-label="$t('preference.moveDown')" @click="movePrompt(index, 1)">↓</button>
           <button type="button" :disabled="promptBusy" :aria-label="$t('preference.removePrompt')" @click="presetPromptIds.splice(index, 1)">×</button>
@@ -118,7 +129,7 @@ onUnmounted(() => controller.abort())
       <div class="preference-actions">
         <select v-model="addPromptId" :disabled="promptBusy" :aria-label="$t('preference.addPrompt')">
           <option value="">{{ $t('preference.addPrompt') }}</option>
-          <option v-for="entry in availablePresetPrompts" :key="entry.prompt_id" :value="entry.prompt_id">{{ entry.name }}</option>
+          <option v-for="entry in availablePresetPrompts" :key="entry.prompt_id" :value="entry.prompt_id">{{ entry.name }} ({{ entry.type }})</option>
         </select>
         <button type="button" :disabled="promptBusy || !addPromptId" @click="presetPromptIds.push(addPromptId); addPromptId = ''">{{ $t('preference.addPrompt') }}</button>
       </div>

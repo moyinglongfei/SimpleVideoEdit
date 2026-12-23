@@ -17,13 +17,21 @@
     "newPrompt": "新建提示词",
     "newPromptPreset": "新建提示词预设",
     "promptName": "名称",
+    "promptType": "类型",
+    "promptTypeHint": "system：连接时挂载；pr / ae：首次读取对应工程时挂载；其他自定义类型按需通过 read_prompt 读取。",
     "promptContent": "提示词内容",
     "savePrompt": "保存提示词",
     "savePreset": "保存预设",
     "addPrompt": "添加提示词",
     "removePrompt": "移出预设",
     "moveUp": "上移",
-    "moveDown": "下移"
+    "moveDown": "下移",
+    "aeExportFormats": "AE 默认导出格式（按扩展名）",
+    "aeExportFormatsHint": "例如 mp4 → AfterCodecs .mp4，mov → 高品质。未指定格式导出时自动按扩展名匹配或从种子注册。",
+    "aeExportExtPlaceholder": "扩展名（如 mp4）",
+    "aeExportFormatPlaceholder": "格式或 AE 模板名（如 AfterCodecs .mp4）",
+    "addExportFormat": "添加格式映射",
+    "removeExportFormat": "删除"
   },
   "timeline": {
     "label": "帧时间轴",

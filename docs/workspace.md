@@ -17,11 +17,12 @@
 
 ## 资源更新通知
 
-前端每个应用实例共用一条 `GET /api/events` 连接。MCP 客户端也通过该接口订阅脚本相关变化。SSE 的 `resources` 事件携带资源键数组，例如 `["workspace","project:pr:abc","layout:xyz"]`。数据库变更只在提交后通知，50 毫秒内的重复键合并。连接建立和重连时发送 `["*"]`，页面重新读取当前所需的数据。空闲时每 15 秒发送心跳。
+前端每个应用实例共用一条 `GET /api/events` 连接。MCP 客户端也通过该接口订阅脚本相关变化。SSE 的 `resources` 事件携带资源键数组，例如 `["workspace","project:pr:abc","layout:xyz"]`。数据库变更只在提交后通知，50 毫秒内的重复键合并。连接建立和重连时发送 `["*"]`，页面重新读取当前所需的数据。空闲时每 15 秒发送心跳，后端优雅关闭时立即结束所有 SSE 流。
 
 | 资源键 | 读取范围 |
 | --- | --- |
 | `workspace` | 首页读取工作间列表，其他页面读取当前工作间。 |
+| `preferences` | 偏好、提示词条目与提示词预设变更，详见[偏好与提示词表](preferences.md)。 |
 | `host-timelines` | 首页读取 `GET /api/workspace/host-timelines`，显示 Adobe 实际打开的序列和合成。 |
 | `project:{pr或ae}:{project_id}` | 对应宿主的工程列表、匹配的工程详情和版本增量。 |
 | `scripts:{pr或ae}:{project_id}` | 该工程内的脚本和所选条目的布局。 |
@@ -34,4 +35,4 @@ PR 和 AE 的 JSX 观察器在同一次采样中读取活动目标和工程变�
 
 `status.pr` 和 `status.ae` 分别返回 `running` 和 `bridge_ready`。Link 响应 JSX 探测后才显示已连接，尚未探测时 `bridge_ready` 为 `null`。
 
-通用工具位于 `tools/common/`。`read_workspace` 返回当前工作间全部字段和宿主实时状态。`list_operations` 按时间倒序读取本项目的操作记录，支持用 `before_id` 分页。
+通用工具位于 `tools/common/`。`read_workspace` 返回当前工作间全部字段和宿主实时状态；`read_preference`、`read_prompt` 管理字体偏好与 MCP 提示词；`list_operations` 按时间倒序读取本项目的操作记录，支持用 `before_id` 分页。

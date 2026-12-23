@@ -101,7 +101,7 @@ def local_fonts() -> list[str]:
 
 def _save(preference_id: str | None, draft: PreferenceDraft) -> Preference:
     try:
-        preference = save_preference(preference_id, draft.allowed_fonts, draft.prompt_preset_id)
+        preference = save_preference(preference_id, draft.allowed_fonts, draft.prompt_preset_id, draft.ae_export_formats)
     except PremiereError as error:
         raise HTTPException(error.status, {"code": error.code, "message": str(error), **error.details}) from error
     except DatabaseError as error:

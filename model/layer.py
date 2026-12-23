@@ -39,7 +39,7 @@ class LayerTransformArgs(BaseModel):
 
 # 图层删除、效果和关键帧工具共用的合成及图层定位参数。
 class LayerArgs(SwitchCompositionArgs):
-    layer_id: CompId = Field(description="AE 的稳定图层 ID，可从 ae_read_project 获取。")
+    layer_id: CompId = Field(description="AE 稳定图层 ID")
 
 
 # 放置元素或预合成的基础参数，描述目标合成、时间和图层变换。
@@ -47,12 +47,12 @@ class PlaceLayerArgs(SwitchCompositionArgs, ScriptPlacementArgs):
     layer_name: str | None = Field(default=None, pattern=r"\S")
     placement_seconds: NonnegativeSeconds = Field(
         default=0, validation_alias=AliasChoices("placement_seconds", "start_seconds"),
-        description="从合成起点算起的放置时间，单位为秒。",
+        description="合成放置秒数",
     )
-    duration_seconds: PositiveSeconds | None = Field(default=None, description="省略时使用合成和源素材范围内的剩余时长。")
+    duration_seconds: PositiveSeconds | None = Field(default=None, description="持续秒数（默认剩余时长）")
     transform: LayerTransformArgs | None = None
     layout: LayoutReference | LayoutIdReference | None = Field(
-        default=None, description="使用布局区域中心作为图层位置，替代 transform.position。有顶层 script_item_id 时只需 layout_id。",
+        default=None, description="按布局区域中心定位（替代 transform.position；有顶层 script_item_id 时只需 layout_id）",
     )
 
     @model_validator(mode="after")
@@ -100,17 +100,17 @@ class UpdateLayerArgs(LayerArgs):
     start_time_seconds: LayerTime | None = Field(default=None, description="素材起点在合成时间中的位置。")
     stretch_percent: Annotated[float, Field(ge=-9900, le=9900, allow_inf_nan=False), AfterValidator(_valid_stretch)] | None = None
     enabled: bool | None = None
-    three_d_layer: bool | None = Field(default=None, description="开启或关闭支持此开关的图层的三维模式。转回二维会移除 AE 的三维专属属性及其动画。")
+    three_d_layer: bool | None = Field(default=None, description="切换 3D 模式（关回 2D 会清除 3D 属性）")
     audio_enabled: bool | None = None
     locked: bool | None = None
     solo: bool | None = None
     shy: bool | None = None
-    parent_layer_id: CompId | None = Field(default=None, description="同一合成内的父图层 ID，显式传 null 时解除父子关系。")
+    parent_layer_id: CompId | None = Field(default=None, description="同合成父图层 ID（传 null 解除）")
     blending_mode: str | None = Field(default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_]*$",
-                                     description="AE 混合模式，例如 normal、multiply、screen 或 soft_light。")
-    track_matte_layer_id: CompId | None = Field(default=None, description="同一合成内的轨道遮罩图层 ID。显式传 null 时解除遮罩。")
-    track_matte_type: TrackMatteType | None = Field(default=None, description="遮罩类型。省略时保留原类型，首次设置使用 alpha。")
-    text: str | None = Field(default=None, description="原生文字层的新文字内容。")
+                                     description="混合模式（如 normal/multiply/screen）")
+    track_matte_layer_id: CompId | None = Field(default=None, description="同合成轨道遮罩图层 ID（传 null 解除）")
+    track_matte_type: TrackMatteType | None = Field(default=None, description="遮罩类型（首次默认 alpha）")
+    text: str | None = Field(default=None, description="文字层新内容")
     transform: LayerTransformArgs | None = None
 
     @model_validator(mode="after")

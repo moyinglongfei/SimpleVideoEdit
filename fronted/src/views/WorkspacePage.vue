@@ -37,6 +37,7 @@ const localFonts = ref<string[] | null>(null)
 const allFonts = ref(true)
 const selectedFonts = ref<string[]>([])
 const fontSearch = ref('')
+const aeExportFormatRows = ref<{ ext: string; format: string }[]>([])
 const preferenceBusy = ref(false)
 const preferenceError = ref('')
 const preferenceReadError = ref(false)
@@ -168,8 +169,22 @@ function choosePreference(id: string) {
   promptPresetId.value = selectedPreference.value?.prompt_preset_id ?? 'default'
   allFonts.value = selectedPreference.value?.allowed_fonts == null
   selectedFonts.value = [...(selectedPreference.value?.allowed_fonts ?? [])]
+  aeExportFormatRows.value = Object.entries(selectedPreference.value?.ae_export_formats ?? {})
+    .map(([ext, format]) => ({ ext, format }))
   fontSearch.value = ''
   preferenceError.value = ''
+}
+
+function collectAeExportFormats(): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const row of aeExportFormatRows.value) {
+    const ext = row.ext.trim().replace(/^\.+/, '').toLowerCase()
+    const format = row.format.trim()
+    if (!ext && !format) continue
+    if (!ext || !format) throw new Error(t('preference.aeExportFormatsHint'))
+    result[ext] = format
+  }
+  return result
 }
 
 async function applyPreference(activateOnly = false) {
@@ -179,7 +194,11 @@ async function applyPreference(activateOnly = false) {
   try {
     const id = preferenceId.value ?? ''
     const updated = activateOnly ? await api.activatePreference(id)
-      : await api.savePreference(id, { allowed_fonts: allFonts.value ? null : selectedFonts.value, prompt_preset_id: promptPresetId.value })
+      : await api.savePreference(id, {
+        allowed_fonts: allFonts.value ? null : selectedFonts.value,
+        prompt_preset_id: promptPresetId.value,
+        ae_export_formats: collectAeExportFormats(),
+      })
     if (controller.signal.aborted) return
     preferences.value = [updated, ...(preferences.value ?? []).filter((item) => item.preference_id !== updated.preference_id)
       .map((item) => ({ ...item, is_current: false }))]
@@ -398,6 +417,32 @@ onUnmounted(() => {
             <label v-for="font in fontOptions" :key="font" class="preference-checkbox"><input v-model="selectedFonts" type="checkbox" :value="font" :disabled="preferenceBusy" />{{ font }}</label>
           </div>
         </template>
+        <div class="preference-export-formats">
+          <strong>{{ $t('preference.aeExportFormats') }}</strong>
+          <small>{{ $t('preference.aeExportFormatsHint') }}</small>
+          <div v-for="(row, idx) in aeExportFormatRows" :key="idx" class="export-format-row">
+            <input v-model.trim="row.ext" :placeholder="$t('preference.aeExportExtPlaceholder')" list="ae-export-ext-list" :disabled="preferenceBusy" />
+            <input v-model.trim="row.format" :placeholder="$t('preference.aeExportFormatPlaceholder')" list="ae-export-format-list" :disabled="preferenceBusy" />
+            <button type="button" :disabled="preferenceBusy" @click="aeExportFormatRows.splice(idx, 1)">{{ $t('preference.removeExportFormat') }}</button>
+          </div>
+          <datalist id="ae-export-ext-list">
+            <option value="mp4" />
+            <option value="mov" />
+            <option value="avi" />
+          </datalist>
+          <datalist id="ae-export-format-list">
+            <option value="AfterCodecs .mp4" />
+            <option value="AfterCodecs .mov" />
+            <option value="H.264" />
+            <option value="QuickTime" />
+            <option value="高品质" />
+          </datalist>
+          <div>
+            <button type="button" :disabled="preferenceBusy" @click="aeExportFormatRows.push({ ext: '', format: '' })">
+              {{ $t('preference.addExportFormat') }}
+            </button>
+          </div>
+        </div>
         <div class="preference-actions">
           <button type="submit" :disabled="preferenceBusy">{{ $t(preferenceBusy ? 'ui.saving' : 'ui.updateAndSwitch') }}</button>
           <button v-if="selectedPreference && !selectedPreference.is_current" type="button" :disabled="preferenceBusy" @click="applyPreference(true)">{{ $t('preference.switch') }}</button>
@@ -472,6 +517,9 @@ onUnmounted(() => {
 .preference-form select, .preference-form input[type='search'] { min-width: 0; font: inherit; padding: 0.35rem; }
 .preference-checkbox { display: flex; align-items: center; gap: 0.4rem; overflow-wrap: anywhere; }
 .preference-fonts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.45rem; max-height: 13rem; overflow: auto; padding: 0.5rem; border: 1px solid #e1e5ea; }
+.preference-export-formats { display: grid; gap: 0.45rem; max-width: 36rem; }
+.export-format-row { display: grid; grid-template-columns: 7rem 1fr auto; gap: 0.45rem; align-items: center; }
+.export-format-row input { min-width: 0; font: inherit; padding: 0.35rem; }
 .preference-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 select, button { font: inherit; }
 .download-login { border: 1px solid #e1e5ea; border-radius: 0.5rem; padding: 0.75rem 1rem; margin-block: 0.5rem; background: #fff; }

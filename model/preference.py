@@ -30,18 +30,42 @@ class PreferenceDraft(BaseModel):
 
     allowed_fonts: list[FontName] | None = Field(description="允许使用的字体 PostScript 名称。null 表示所有本机字体，空数组表示不允许任何字体。")
     prompt_preset_id: FontName | None = Field(default=None, description="MCP 连接使用的提示词预设 ID，创建时省略采用默认预设，更新时省略沿用原有预设。")
+    ae_export_formats: dict[FontName, FontName] | None = Field(
+        default=None,
+        description="AE 按文件扩展名映射默认导出格式或模板名（如 {'mp4': 'AfterCodecs .mp4', 'mov': '高品质'}）。创建时省略为空，更新时省略沿用原值。",
+    )
+
+    @model_validator(mode="after")
+    def normalize_export_formats(self) -> "PreferenceDraft":
+        if self.ae_export_formats is None:
+            return self
+        normalized: dict[str, str] = {}
+        for raw_ext, target in self.ae_export_formats.items():
+            ext = raw_ext.lstrip(".").lower()
+            if not ext or any(ch in ext for ch in "/\\:*?\"<>| "):
+                raise ValueError(f"无效的导出扩展名：{raw_ext}")
+            if ext in normalized:
+                raise ValueError(f"重复的导出扩展名：{ext}")
+            normalized[ext] = target
+        self.ae_export_formats = normalized
+        return self
 
 
 class Preference(TypedDict):
     preference_id: str
     allowed_fonts: list[str] | None
     prompt_preset_id: str
+    ae_export_formats: dict[str, str]
     is_current: bool
 
 
 class PromptEntryDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: FontName
+    type: FontName = Field(
+        default="system",
+        description="提示词挂载类型。system 在连接时挂载；pr/ae 在首次读取对应工程时挂载；其他自定义类型按需用 read_prompt 读取。",
+    )
     content: str = Field(min_length=1)
 
 
@@ -60,6 +84,7 @@ class PromptPresetDraft(BaseModel):
 class PromptEntry(TypedDict):
     prompt_id: str
     name: str
+    type: str
     content: str
 
 
@@ -73,3 +98,5 @@ class PromptInstructions(TypedDict):
     preference_id: str
     prompt_preset_id: str
     instructions: str
+    pr_instructions: str
+    ae_instructions: str

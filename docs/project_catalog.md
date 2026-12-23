@@ -9,7 +9,7 @@
 | `edited_at` | `TEXT` | 最近一次成功的工具编辑时间。首次登记已有工程时可取文件修改时间。 |
 | `saved_at` | `TEXT` | 最近一次确认保存的时间。首次登记已有工程时可取文件修改时间。 |
 | `script_id` | `TEXT` | 当前脚本 ID，外键关联 `scripts.script_id`。未设置时为 `NULL`。 |
-| `edit_version` | `INTEGER NOT NULL` | 当前工程编辑版本。 |
+| `edit_version` | `INTEGER NOT NULL DEFAULT 0` | 当前工程编辑版本。 |
 | `snapshot_json` | `TEXT` | 后端内部使用的最近一次 Premiere 快照，用于识别手动改动。 |
 
 # After Effects 工程表 `ae_project`
@@ -76,7 +76,9 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `name` | `TEXT NOT NULL` | 布局名称。 |
 | `vertices_json` | `TEXT NOT NULL` | 按顺序排列的顶点坐标，格式为 `[[x, y], ...]`，坐标可为小数。 |
 | `center_x`、`center_y` | `REAL NOT NULL DEFAULT 0` | 区域中心的画布像素坐标，随顶点写入或编辑时计算。采用多边形的有向面积质心，面积退化或结果超出外接矩形时取顶点坐标的算术平均值。 |
-| `vertex_count` | `INTEGER` | 根据 `vertices_json` 的数组长度自动生成并存储。更新顶点时会同步更新。 |
+| `vertex_count` | `INTEGER`（存储生成列） | `GENERATED ALWAYS AS (json_array_length(vertices_json)) STORED`，随 `vertices_json` 自动同步。 |
+
+`scene_layout_id` 与 `layer_order` 须同时为空或同时非空；未关联画面的保留区域两者均为 `NULL`。
 
 # 画面布局表 `scene_layout`
 
@@ -163,7 +165,7 @@ SQLite 触发器校验 `(project_type, project_id)` 对应的工程存在，并�
 | `effects_json` | `TEXT NOT NULL` | 效果名称、匹配名、顺序和启用状态。 |
 | `edited_at`、`edit_version` | `TEXT NOT NULL`、`INTEGER` | 该行最近一次有变化的同步时间及对应的后端 AE 工程编辑版本。 |
 
-`place_element` 用 `comp_id` 指定合成，`start_seconds` 决定放置时间，`duration_seconds` 可限制图层持续时间。视频和音频可用 `source_start_seconds` 从源素材中段开始。`read_layer` 可读取单层或整组图层，`cached: true` 时按 `project_id` 查本地记录。
+`place_element` 用 `comp_id` 指定合成，`placement_seconds`（兼容 `start_seconds`）决定放置时间，`duration_seconds` 可限制图层持续时间。视频和音频可用 `source_start_seconds` 从源素材中段开始。`read_layer` 可读取单层或整组图层，`cached: true` 时按 `project_id` 查本地记录。
 
 PSD 可用 `element.kind=image` 和 `element.import_mode=layered` 导入。AE 保留每个图层的尺寸，并将导入得到的合成作为预合成放进目标合成。返回 `precomposition_id` 与预合成详情。内部图层各自登记，共用同一文件路径的 `element_id`。
 
@@ -179,12 +181,14 @@ PSD 可用 `element.kind=image` 和 `element.import_mode=layered` 导入。AE �
 
 ## AE 图层关系表 `layer_relationship`
 
+主键为 `(project_id, comp_id, layer_id, relation_type)`，随所属图层或目标图层删除而级联删除。约束要求 `target_layer_id <> layer_id`，且仅当 `relation_type = 'track_matte'` 时 `matte_type` 非空。
+
 | 字段 | SQLite 类型 | 含义 |
 | --- | --- | --- |
-| `project_id`、`comp_id`、`layer_id` | `TEXT`、`INTEGER`、`INTEGER` | 拥有该关系的 AE 图层。 |
-| `relation_type` | `TEXT` | `parent` 表示父图层，`track_matte` 表示轨道遮罩。每种关系在同一图层上最多一条。 |
-| `target_layer_id` | `INTEGER` | 同一合成内的父图层或遮罩图层 ID。 |
-| `matte_type` | `TEXT` | 轨道遮罩的采样类型，父子关系时为空。 |
+| `project_id`、`comp_id`、`layer_id` | `TEXT NOT NULL`、`INTEGER NOT NULL`、`INTEGER NOT NULL` | 拥有该关系的 AE 图层，外键关联 `layer`。 |
+| `relation_type` | `TEXT NOT NULL` | `parent` 表示父图层，`track_matte` 表示轨道遮罩。每种关系在同一图层上最多一条。 |
+| `target_layer_id` | `INTEGER NOT NULL` | 同一合成内的父图层或遮罩图层 ID，外键关联 `layer`。 |
+| `matte_type` | `TEXT` | 轨道遮罩采样类型：`alpha`、`alpha_inverted`、`luma`、`luma_inverted`；父子关系时为 `NULL`。 |
 
 # AE 效果目录表 `ae_effect`
 
@@ -244,7 +248,7 @@ PSD 可用 `element.kind=image` 和 `element.import_mode=layered` 导入。AE �
 | `name` | `TEXT` | 序列名称。 |
 | `width`、`height` | `INTEGER` | 序列宽高，单位为像素。 |
 | `timebase` | `TEXT` | 每帧的 ticks 数。 |
-| `settings_json` | `TEXT NOT NULL` | 序列设置，含可读取的序列入出点、工作区、时间码显示、采样率和声道设置。字段缺失表示本次读取未取得该值。 |
+| `settings_json` | `TEXT NOT NULL DEFAULT '{}'` | 序列设置，含可读取的序列入出点、工作区、时间码显示、采样率和声道设置。字段缺失表示本次读取未取得该值。 |
 
 # 片段表 `clip`
 
@@ -265,14 +269,25 @@ PSD 可用 `element.kind=image` 和 `element.import_mode=layered` 导入。AE �
 | `source_in_ticks`、`source_out_ticks` | `TEXT` | 素材中使用的准确入出点 ticks。静态图片为空。 |
 | `opacity_percent` | `REAL` | 静态不透明度，范围 0–100。使用关键帧或无法读取时为空。 |
 | `properties_json` | `TEXT NOT NULL` | 片段的基本属性 JSON，包括静态变换、不透明度、速度和可读的模板文字。 |
-| `effect_ids_json` | `TEXT NOT NULL` | 普通效果标识数组，按 Premiere 组件序号排列，包含内置组件。同名效果可以出现多次。 |
-| `transition_effect_ids_json` | `TEXT NOT NULL` | 转场引用数组。格式为 `效果标识_Premiere 实例编号`，同一转场的关联片段使用相同引用。 |
+| `effect_ids_json` | `TEXT NOT NULL DEFAULT '[]'` | 普通效果标识数组，按 Premiere 组件序号排列，包含内置组件。同名效果可以出现多次。 |
+| `transition_effect_ids_json` | `TEXT NOT NULL DEFAULT '[]'` | 转场引用数组。格式为 `效果标识_Premiere 实例编号`，同一转场的关联片段使用相同引用。 |
 | `edited_at` | `TEXT NOT NULL` | 该片段最近一次写入时间。 |
 | `edit_version` | `INTEGER NOT NULL` | 该片段最近一次写入所对应的工程版本。 |
 
 普通效果优先使用 Premiere 的内部名称，缺失时使用显示名称。转场的实例编号优先使用 Premiere 转场 ID，缺失时用快照键。序列快照的 `transitions` 中保留转场的基本时间范围和 `effect_ref`。普通效果参数和关键帧通过 `pr_read_effect_parameters` 实时读取。
 
 `GET /api/project` 和 `GET /api/projects/{project_id}` 分别返回 `elements` 和 `clips`。放置工具执行后，后端根据真实 Premiere 快照，在同一事务中登记素材、片段和工程版本。
+
+# PR 效果目录表 `pr_effect`
+
+主键为 `(category, name)`。调用 `pr_read_effects` 同步当前 Premiere 安装中的效果时，在同一事务内全量替换本表并触发 `effects:pr` 资源更新通知。
+
+| 字段 | SQLite 类型 | 含义 |
+| --- | --- | --- |
+| `category` | `TEXT NOT NULL` | 效果分类：`video_effect` 表示普通视频效果，`video_transition` 表示视频过渡。 |
+| `name` | `TEXT NOT NULL` | Premiere 中的效果或转场名称。 |
+| `premiere_version` | `TEXT NOT NULL` | 读取该目录时的 Premiere Pro 版本。 |
+| `synced_at` | `TEXT NOT NULL` | 最近一次同步时间，UTC ISO 8601。 |
 
 # 版本记录表 `pr_project_revisions`
 

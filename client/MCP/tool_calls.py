@@ -20,12 +20,14 @@ from model.pr_element import NativePlacementArgs
 from model.pr_project import ProjectEditArgs
 from model.tool import BatchTaskStatusArgs
 from tools.ae.capture_frame import NAME as _AE_CAPTURE_FRAME
-from tools.pr.analyze_media import NAME as _ANALYZE_MEDIA
+from tools.common.analyze_media import NAME as _ANALYZE_MEDIA
 from tools.pr.capture_frame import NAME as _CAPTURE_FRAME
-from tools.pr.download_media import NAME as _DOWNLOAD_MEDIA
+from tools.common.download_media import NAME as _DOWNLOAD_MEDIA
 from tools.common import list_operations, read_prompt, read_script_context, read_workspace
 from tools.common.get_queue_status import NAME as _QUEUE_STATUS
-from tools.runtime.dispatch import AE_PROJECT_EDITS, AE_TOOLS, TOOLS, batch_needs_initial_version, batch_uses_ae, tool_uses_premiere
+from tools.runtime.dispatch import (
+    AE_PROJECT_EDITS, AE_TOOLS, TOOLS, batch_needs_initial_version, batch_uses_ae, tool_uses_premiere, tools_for_host,
+)
 
 from .notifications import BATCH_STATUS_TOOL, TERMINAL_BATCH_STATES, Notifications, report_progress
 from .script_context import SCRIPT_UPDATE, ScriptContext, script_plan_changed
@@ -39,6 +41,25 @@ OPERATION_TIMEOUT = httpx.Timeout(None, connect=3, write=30, pool=5)
 _SCRIPT_WRITES = {"create_script", "edit_script_item"}
 _LAYOUT_WRITE = "edit_script_item_layout"
 SCRIPT_TOOL = read_script_context.NAME
+
+
+def _compact_schema(schema: Any) -> Any:
+    """移除 JSON Schema 中对模型无信息量的自动生成 title 与冗余 default=null。"""
+    if isinstance(schema, list):
+        return [_compact_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    compacted: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        if key == "default" and value is None:
+            continue
+        if key in {"properties", "$defs"} and isinstance(value, dict):
+            compacted[key] = {name: _compact_schema(sub) for name, sub in value.items()}
+        else:
+            compacted[key] = _compact_schema(value)
+    return compacted
 
 
 def _result(
@@ -70,11 +91,31 @@ def _changed_fields(revisions: list[dict[str, Any]]) -> dict[str, Any]:
     ]}
 
 
-def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, notifications: Notifications,
-                         tool_notifications: ToolNotifications):
+def create_tool_handlers(
+    backend: httpx.AsyncClient,
+    scripts: ScriptContext,
+    notifications: Notifications,
+    tool_notifications: ToolNotifications,
+    *,
+    pr_instructions: str = "",
+    ae_instructions: str = "",
+    host: str = "all",
+):
+    exposed_tools = tools_for_host(host)
     ae_versions: dict[str, tuple[int, str]] = {}
     ae_context_id: str | None = None
     ae_context_order = -1
+    host_instructions = {
+        "pr": pr_instructions if host in ("all", "pr") else "",
+        "ae": ae_instructions if host in ("all", "ae") else "",
+    }
+    sent_host_instructions: set[str] = set()
+
+    def attach_host_instructions(host: str, payload: dict[str, Any]) -> None:
+        text = host_instructions.get(host, "")
+        if text and host not in sent_host_instructions:
+            payload["instructions"] = text
+            sent_host_instructions.add(host)
 
     def ae_response(name: str, arguments: dict, response: httpx.Response, body: Any) -> CallToolResult:
         nonlocal ae_context_id, ae_context_order
@@ -101,6 +142,7 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
                     payload["context"] = _changed_fields(payload.pop("changes", []))
                 else:
                     payload["context"]["project"].pop("edit_version", None)
+                    attach_host_instructions("ae", payload)
             elif update and payload.get("code") in {"ae_project_mismatch", "workspace_project_mismatch"}:
                 ae_context_id = None
             return _result(payload, failed=True)
@@ -125,6 +167,8 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
             ):
                 ae_versions[project_id] = (version, path)
                 ae_context_id = project_id
+        if name in {"ae_read_project", "ae_open_project", "ae_create_project"}:
+            attach_host_instructions("ae", body)
         return _result(body)
 
     versions: dict[str, int] = {}
@@ -144,25 +188,25 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
         tools = [
             Tool(name=name, description=prompt_description if name == read_prompt.NAME else
                  ("提交后台批量任务，返回任务 ID。" if name == _BATCH else "") + tool.DESCRIPTION,
-                 input_schema=tool.INPUT_MODEL.model_json_schema(),
+                 input_schema=_compact_schema(tool.INPUT_MODEL.model_json_schema()),
                  annotations=ToolAnnotations(read_only_hint=True)
                  if name in {"pr_read_project", "pr_read_effect_parameters", "ae_read_project", "list_projects", "read_layer",
                              "ae_read_effects", "ae_read_effect_parameters", "read_keyframe_properties", "list_eases", "read_animation_presets",
                              "read_script_item_layout", "read_preference", "track_video", read_workspace.NAME, list_operations.NAME, *_FRAME_TOOLS, _QUEUE_STATUS} else None)
-            for name, tool in TOOLS.items()
+            for name, tool in exposed_tools.items()
         ]
         tools.append(Tool(name=BATCH_STATUS_TOOL, description="查询批量任务进度。任务结束时返回步骤结果和工程上下文。",
-                          input_schema=BatchTaskStatusArgs.model_json_schema(),
+                          input_schema=_compact_schema(BatchTaskStatusArgs.model_json_schema()),
                           annotations=ToolAnnotations(read_only_hint=True)))
         tools.append(Tool(name=SCRIPT_TOOL, description=read_script_context.DESCRIPTION,
-                          input_schema=read_script_context.INPUT_MODEL.model_json_schema(),
+                          input_schema=_compact_schema(read_script_context.INPUT_MODEL.model_json_schema()),
                           annotations=ToolAnnotations(read_only_hint=True)))
         return ListToolsResult(tools=tools)
 
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         name, arguments = params.name, params.arguments or {}
-        if name not in TOOLS and name not in {BATCH_STATUS_TOOL, SCRIPT_TOOL}:
-            return _result({"code": "tool_not_found", "message": "未注册的工具。"}, failed=True)
+        if name not in exposed_tools and name not in {BATCH_STATUS_TOOL, SCRIPT_TOOL}:
+            return _result({"code": "tool_not_found", "message": "未注册或当前宿主范围未启用的工具。"}, failed=True)
         snapshots, updates = await tool_notifications.before_tool(full=SCRIPT_UPDATE if name == SCRIPT_TOOL else None)
         baseline = snapshots.get(SCRIPT_UPDATE)
         update = updates.get(SCRIPT_UPDATE)
@@ -180,6 +224,12 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
         result = await batch_status(arguments) if name == BATCH_STATUS_TOOL else await execute_tool(name, arguments, ctx)
         payload = result.structured_content
         if isinstance(payload, dict):
+            if name == read_prompt.NAME and not result.is_error and arguments.get("activate"):
+                for target_host, key in (("pr", "pr_instructions"), ("ae", "ae_instructions")):
+                    value = payload.get(key)
+                    if isinstance(value, str):
+                        host_instructions[target_host] = value if host in ("all", target_host) else ""
+                        sent_host_instructions.discard(target_host)
             if name in _SCRIPT_WRITES and not result.is_error:
                 scripts.remember_write(baseline, payload, created=name == "create_script")
             if name == _LAYOUT_WRITE and not result.is_error:
@@ -265,9 +315,11 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
                             if context_order == order_before_read:
                                 context_project_id, versions[project_id] = project_id, version
                                 active_sequences.pop(project_id, None)
-                            return _result({"code": "project_context_required", "project_id": project_id,
-                                            "message": "已读取工程目录，请用保存的序列信息规划原生放置。",
-                                            "context": {"kind": "snapshot", "project": data}}, failed=True)
+                            payload = {"code": "project_context_required", "project_id": project_id,
+                                       "message": "已读取工程目录，请用保存的序列信息规划原生放置。",
+                                       "context": {"kind": "snapshot", "project": data}}
+                            attach_host_instructions("pr", payload)
+                            return _result(payload, failed=True)
                         first_edit = True
                         name = "pr_read_project"
                         arguments = {"project_id": project_id, "full_context": True}
@@ -423,6 +475,7 @@ def create_tool_handlers(backend: httpx.AsyncClient, scripts: ScriptContext, not
                 payload["workspace"] = workspace
             if first_edit:
                 payload.update(code="project_context_required", message="已读取工程，请根据工程快照规划编辑。")
+            attach_host_instructions("pr", payload)
             return _result(payload, failed=first_edit)
 
         if isinstance(project_id, str) and isinstance(version, int) and revisions is not None:
