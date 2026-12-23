@@ -13,8 +13,35 @@ from tools.runtime.operation_log import record_operation
 
 from .instance import backend_instance
 from .operations import operation_queue
+from .resource_events import close_resource_events, reopen_resource_events
 
 _logger = logging.getLogger(__name__)
+_uvicorn_hook_installed = False
+
+
+def _install_uvicorn_shutdown_hook() -> None:
+    """在 Uvicorn 开始等待连接结束之前关闭 SSE，避免触发 graceful shutdown 超时。"""
+    global _uvicorn_hook_installed
+    if _uvicorn_hook_installed:
+        return
+    try:
+        import uvicorn.server
+    except ImportError:
+        return
+    original_handle_exit = uvicorn.server.Server.handle_exit
+    original_shutdown = uvicorn.server.Server.shutdown
+
+    def handle_exit(self, sig, frame):
+        close_resource_events()
+        return original_handle_exit(self, sig, frame)
+
+    async def shutdown(self, sockets=None):
+        close_resource_events()
+        return await original_shutdown(self, sockets=sockets)
+
+    uvicorn.server.Server.handle_exit = handle_exit  # type: ignore[method-assign]
+    uvicorn.server.Server.shutdown = shutdown  # type: ignore[method-assign]
+    _uvicorn_hook_installed = True
 
 
 def _sync_startup_effects(name: str) -> None:
@@ -39,6 +66,8 @@ def _sync_startup_effects(name: str) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """初始化后端。各宿主的启动流程随后按需挂载自己的观察器。"""
+    _install_uvicorn_shutdown_hook()
+    reopen_resource_events()
     with backend_instance():
         await asyncio.to_thread(initialize_database)
         async with operation_queue.lifespan(), pr_observer.lifespan(), ae_observer.lifespan():
@@ -52,4 +81,5 @@ async def lifespan(_: FastAPI):
             try:
                 yield
             finally:
+                close_resource_events()
                 await stop_login()
